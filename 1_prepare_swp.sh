@@ -8,14 +8,22 @@ set -euo pipefail
 #
 # Usage:
 #   cd tdr_navcorr
-#   ./prepare_swp.sh configs/<case>.sh
+#   ./1_prepare_swp.sh configs/<case>.sh
 #
-#   swp/      DORADE sweep files of the period (from Sigmet RAW)
-#   fore/     symlinks to the fore sweeps (N43RF-TM)
-#   aft/      symlinks to the aft sweeps  (N43RF-TS)
+#   fore/     CfRadial sweep files of the fore radar (N43RF-TM)
+#   aft/      CfRadial sweep files of the aft radar  (N43RF-TS)
+#   swp/      symlinks to all sweep files in fore/ and aft/
+#             (read by 3_run_navcorr.sh)
 #   DATA_cns_run  from params/DATA_cns_template (date, time, origin)
 #
-# Next: initial correction in solo, then ./run_navcorr.sh
+# The sweep files are CfRadial (CfRadial1), one file per sweep. soloiv
+# (branch fix/issue-25-editor-bugs or later) writes an edit back to the
+# same file in the same format. It saves through a tmp file and a rename,
+# which would replace a symlink with a new file, so the files themselves
+# are in fore/ and aft/, where soloiv edits them, and swp/ only links to
+# them.
+#
+# Next: initial correction in soloiv, then ./3_run_navcorr.sh
 # ============================================================
 
 if [[ $# -ne 1 ]]; then
@@ -52,7 +60,7 @@ if [[ ${#t0} -ne 14 || ${#t1} -ne 14 ]]; then
 fi
 
 # Refuse to overwrite a period that is already being worked on
-for d in swp archive; do
+for d in swp fore aft archive; do
     if [[ -d "$d" && -n "$(ls -A "$d")" ]]; then
         echo "Error: $d/ is not empty. Save what you need, then clear it:"
         echo "  rm -rf swp/* fore/* aft/* archive/* corrections/* cfradial/*"
@@ -84,32 +92,43 @@ echo "Case: $CASE"
 echo "Window: $START_TIME - $END_TIME (${#files[@]} raw files)"
 
 # ------------------------------------------------------------
-# Sigmet RAW -> DORADE sweep files in swp/
+# Sigmet RAW -> CfRadial sweep files in fore/ and aft/
 # ------------------------------------------------------------
 mkdir -p swp fore aft archive corrections cfradial
-echo "Converting to DORADE sweep files..."
-RadxConvert -dorade -outdir ./swp -f "${files[@]}" > swp/RadxConvert.log 2>&1 || {
-    echo "Error: RadxConvert failed, see swp/RadxConvert.log"
+tmpdir="$(mktemp -d "$NAV_DIR/swp/.convert.XXXXXX")"
+echo "Converting to CfRadial sweep files..."
+RadxConvert -cfradial -outdir "$tmpdir" -f "${files[@]}" \
+    > corrections/RadxConvert_swp.log 2>&1 || {
+    echo "Error: RadxConvert failed, see corrections/RadxConvert_swp.log"
+    rm -rf "$tmpdir"
     exit 1
 }
-# RadxConvert writes into swp/YYYYMMDD/: flatten
-find swp -mindepth 2 -type f -name 'swp.*' -exec mv {} swp/ \;
-find swp -mindepth 1 -type d -empty -delete
-mv swp/RadxConvert.log corrections/RadxConvert_swp.log
 
-# ------------------------------------------------------------
-# fore/ aft/ symlinks
-# ------------------------------------------------------------
-nfore=0; naft=0
-for f in swp/swp.*; do
+# RadxConvert writes into YYYYMMDD/ subdirectories. Move the files to
+# fore/ or aft/ by radar name, and link them into swp/.
+nfore=0; naft=0; nother=0
+while IFS= read -r f; do
     name="$(basename "$f")"
     case "$name" in
-        *-TM.*) ln -s "../swp/$name" "fore/$name"; nfore=$((nfore + 1)) ;;
-        *-TS.*) ln -s "../swp/$name" "aft/$name";  naft=$((naft + 1)) ;;
+        *-TM_*) dir=fore; nfore=$((nfore + 1)) ;;
+        *-TS_*) dir=aft;  naft=$((naft + 1)) ;;
+        *)      echo "Warning: neither fore nor aft, skipped: $name"
+                nother=$((nother + 1)); continue ;;
     esac
-done
-NUMFILES=$(ls swp/swp.* | wc -l | tr -d ' ')
+    mv "$f" "$dir/$name"
+    ln -s "../$dir/$name" "swp/$name"
+done < <(find "$tmpdir" -type f -name 'cfrad.*.nc' | sort)
+rm -rf "$tmpdir"
+
+NUMFILES=$((nfore + naft))
+if [[ $NUMFILES -eq 0 ]]; then
+    echo "Error: RadxConvert wrote no sweep files, see corrections/RadxConvert_swp.log"
+    exit 1
+fi
 echo "Sweep files: $NUMFILES (fore $nfore, aft $naft)"
+if [[ $NUMFILES -ne ${#files[@]} ]]; then
+    echo "Warning: ${#files[@]} raw files but $NUMFILES sweep files"
+fi
 
 # ------------------------------------------------------------
 # DATA_cns_run
@@ -123,14 +142,14 @@ cp "$CONFIG" archive/config.sh
 
 cat <<EOF
 Step 1: Completed.
-    Check the sweep files in swp/ (and fore/ aft/) for the period
+    Check the sweep files in fore/ and aft/ for the period
 
-Step 2: initial navigation correction in solo, on all sweeps in fore/ and aft/:
+Step 2: initial navigation correction in soloiv, on all sweeps in fore/ and aft/:
     copy VEL to VG
     remove-aircraft-motion in VG
     copy VG to VR
     copy WIDTH to SW
     copy SQI to NCP
 
-Step 3: run:  ./run_navcorr.sh
+Step 3: run:  ./3_run_navcorr.sh
 EOF

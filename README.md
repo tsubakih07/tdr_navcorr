@@ -32,7 +32,8 @@ hurricane flights, outbound or inbound legs are usually good.
 
 - **RadxConvert** (LROSE) on `PATH`.
 - **ncdump** (netCDF) on `PATH`.
-- **solo** to edit the DORADE sweep files (see [Known issues](#known-issues)).
+- **soloiv**, branch `fix/issue-25-editor-bugs` or later, to edit the CfRadial sweep
+  files (see [Known issues](#known-issues)).
 
 ## Directory layout
 
@@ -49,22 +50,34 @@ tdr_navcorr/
 │   ├── DATA_cns_template    # cns_eldo_cai settings (copied to DATA_cns_run)
 │   ├── RadxConvert_cfradial.params
 │   ├── RadxConvert_cfradial_cfac0.params
-│   └── cfac.zero            # all-zero cfac, used if the sweeps carry none
+│   └── cfac.zero            # all-zero cfac, used in round 1
 ├── readnetcdf_DBZ_VR -> …   # links to Airborne-Radar-QC executables
 ├── cns_eldo_cai -> …
 │
 │   (working directories, not tracked by git)
 ├── DATA_cns_run             # cns_eldo_cai input for the current period
-├── swp/                     # DORADE sweep files of the period
-├── fore/                    # links to fore sweeps (N43RF-TM) + cfac.fore
-├── aft/                     # links to aft sweeps  (N43RF-TS) + cfac.aft
+├── fore/                    # CfRadial sweep files, fore (N43RF-TM) + cfac.fore
+├── aft/                     # CfRadial sweep files, aft  (N43RF-TS) + cfac.aft
+├── swp/                     # links to all sweep files in fore/ and aft/
 ├── cfradial/                # CfRadial files and ray text files (per round)
 ├── corrections/             # cns_eldo_cai output (per round)
 └── archive/                 # results of every round
 ```
 
-`fore/` and `aft/` contain symbolic links to the files in `swp/`. Editing a sweep in
-solo from `fore/` or `aft/` changes the file in `swp/`.
+The sweep files are CfRadial (CfRadial1), one file per sweep, and live in `fore/` and `aft/`,
+where soloiv edits them. `swp/` holds symbolic links to them, so `3_run_navcorr.sh`
+reads the edited files through `swp/`.
+
+Why CfRadial1: soloiv (from branch `fix/issue-25-editor-bugs`) writes an edit back
+to the same file, in the same format, keeping the georeference (AGL, winds) and the
+correction factors. Older soloiv wrote a new file next to the original and dropped
+the winds. Of the formats soloiv can write back, CfRadial1 is the one
+`readnetcdf_DBZ_VR` reads and RadxConvert writes by default. DORADE is being phased
+out of soloiv, and soloiv refuses a DORADE edit when Radx would re-pack a field.
+libRadx reads CfRadial2 georeference times wrongly, which soloiv works around but
+the RadxConvert step of `3_run_navcorr.sh` would not.
+soloiv saves through a tmp file and a rename, which replaces a symbolic link by a
+new file; this is why the files are in `fore/` and `aft/`, not behind links.
 
 The NOAA P-3 TDR has two antennas: `N43RF-TM` points fore (tilt +20°) and `N43RF-TS`
 points aft (tilt −20°). `cns_eldo_cai` tells them apart from the sign of the tilt.
@@ -102,12 +115,13 @@ Then run:
 This script:
 
 1. selects the Sigmet RAW files whose file-name time falls in the window,
-2. converts them to DORADE sweep files in `swp/` (`RadxConvert -dorade`),
-3. links the fore sweeps into `fore/` and the aft sweeps into `aft/`,
+2. converts them to CfRadial sweep files (`RadxConvert -cfradial`), and moves the fore
+   sweeps to `fore/` and the aft sweeps to `aft/`,
+3. links all sweep files into `swp/`,
 4. writes `DATA_cns_run` from `params/DATA_cns_template`, filling in the number
    of files, the date, the time window and the origin.
 
-It refuses to run if `swp/` or `archive/` already holds a period (see
+It refuses to run if `swp/`, `fore/`, `aft/` or `archive/` already holds a period (see
 [Starting a new period](#starting-a-new-period)).
 
 Check `DATA_cns_run` before going on. The retrieval switches and weights come from
@@ -141,7 +155,9 @@ To check step 2, run `2_print_step2.sh` so that it will print the processes on t
 
 This script:
 
-1. converts `swp/` to CfRadial in `cfradial/`,
+1. converts `swp/` to CfRadial in `cfradial/`, writing the cfac applied in soloiv
+   for this round (the sum of the previous rounds, zero in round 1) to the
+   `*_correction` variables, fore and aft separately,
 2. runs `readnetcdf_DBZ_VR` to write the ray text files `cfradial/N.txt`,
 3. updates the number of files (line 3) in `DATA_cns_run`,
 4. runs `cns_eldo_cai DATA_cns_run`, which writes `corrections/cfac.fore` and
@@ -222,19 +238,30 @@ cp archive/ path/to/directory/to/save/the/resutls/
   flights over the ocean.
 - `params/RadxConvert_cfradial.params`: swp → CfRadial, written directly to
   `cfradial/` (no date subdirectory).
-- `params/RadxConvert_cfradial_cfac0.params`: same, but also reads `params/cfac.zero`.
-  `readnetcdf_DBZ_VR` stops if the `*_correction` variables are missing, and
-  DORADE files written by Radx do not provide them. `run_navcorr.sh` uses this file
-  only when the first conversion has no correction variables, so a cfac stored in
-  the sweep files is not overwritten.
+- `params/RadxConvert_cfradial_cfac0.params`: same, but also reads a cfac file
+  (`params/cfac.zero` as written). `3_run_navcorr.sh` copies it to
+  `corrections/RadxConvert.params` with the path set to the cfac of the round
+  (`params/cfac.zero` in round 1, `archive/cfac.foreN_total` /
+  `archive/cfac.aftN_total` of the previous round after that). RadxConvert writes
+  the values unchanged (m, deg) to the `*_correction` variables, which
+  `readnetcdf_DBZ_VR` needs and `cns_eldo_cai` applies to the aircraft attitude
+  and position. The sweep files themselves carry no correction factors.
 
 ## Known issues
 
-- **solo and Radx-written DORADE.** The sweep files in `swp/` are written by
-  RadxConvert. In soloiv, `CFAC_FILES` is read only by the legacy DORADE parser,
-  which according to soloiv's `BUILD_AND_RUN.md` rejects Radx-written DORADE.
-  Check that solo prints `Opening cfac file: …` at start-up; if it does not, the cfac
-  is not being applied.
+- **Older soloiv.** Before branch `fix/issue-25-editor-bugs`, soloiv saved an edit as
+  a new file next to the original, did not apply `CFAC_FILES`, and dropped the wind
+  variables, so `readnetcdf_DBZ_VR` stopped at `No variable named eastward_wind
+  found.` Rebuild soloiv from that branch or later.
+- **The applied cfac is not stored in the sweep files.** soloiv applies `CFAC_FILES`
+  when it computes `VR`, but writes the file's own correction factors back
+  unchanged (zero here). `3_run_navcorr.sh` therefore writes the cfac of the round
+  to the `*_correction` variables itself (see [Parameters](#parameters)). This
+  assumes the sweeps were edited with `fore/cfac.fore` and `aft/cfac.aft` as left by
+  the previous round.
+- **`readnetcdf_DBZ_VR` exits with status 0 on errors.** When it stops at a missing
+  variable, `3_run_navcorr.sh` only fails later, at `cns_eldo_cai`. Check
+  `cfradial/readnetcdf.log`.
 - **radarqc cannot replace solo yet.** Airborne-Radar-QC's Ruby interface
   (`radarqc`) has `setNavigationCorrections` and `removeAircraftMotion`, but its
   DORADE reader fails on Radx-written DORADE ("Seek Error").
