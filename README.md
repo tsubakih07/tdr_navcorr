@@ -1,0 +1,259 @@
+# Navigation correction for NOAA P-3 TDR
+
+This repository retrieves navigation and pointing corrections (cfac files) for the
+NOAA P-3 Tail Doppler Radar. It uses the navigation code from
+[Airborne-Radar-QC](https://github.com/mmbell/Airborne-Radar-QC) (`readnetcdf_DBZ_VR`,
+`cns_eldo_cai`), which is based on Georgis et al. (2000). The procedure follows the navigation correction guide from [navcorr_guide_doc.docx](https://github.com/NCAR/lrose-HawkEdit/blob/main/navcorr_guide_doc.docx). The scripts here
+automate the command-line steps; the solo editing steps are still done by hand.
+
+The method uses surface echoes. Pick a period of about 10 minutes in which the
+aircraft flies straight and level, ideally in clear air where the surface shows up
+clearly in reflectivity. Light rain, or flight over the ocean, is still usable. In
+hurricane flights, outbound or inbound legs are usually good.
+
+## Requirements
+
+- **Airborne-Radar-QC**, navigation tools built in `~/git/Airborne-Radar-QC/navigation`.
+  `readnetcdf_DBZ_VR` and `cns_eldo_cai` in this directory are symbolic links to them.
+  On Apple Silicon with Homebrew they build with:
+
+  ```bash
+  cd ~/git/Airborne-Radar-QC/navigation
+  make NETCDF=/opt/homebrew FFLAGS="-g -fallow-argument-mismatch -std=legacy" \
+       CLIBS="-L/opt/homebrew/lib -lgeotiff -ltiff" CFLAGS="-g -I/opt/homebrew/include"
+  ```
+
+  To recreate the links on another machine:
+
+  ```bash
+  ln -s /path/to/Airborne-Radar-QC/navigation/readnetcdf_DBZ_VR .
+  ln -s /path/to/Airborne-Radar-QC/navigation/cns_eldo_cai .
+  ```
+
+- **RadxConvert** (LROSE) on `PATH`.
+- **ncdump** (netCDF) on `PATH`.
+- **solo** to edit the DORADE sweep files (see [Known issues](#known-issues)).
+
+## Directory layout
+
+```text
+tdr_navcorr/
+├── README.md
+├── 1_prepare_swp.sh           # step 1: set up one period
+├── 2_print_step2.sh           # step 2: run commands on solo
+├── 3_run_navcorr.sh           # step 3: one round of navigation correction
+├── start_over.sh              # clean directories
+├── configs/                 # one config per period (time window, origin)
+│   └── 20241008I1_example.sh
+├── params/
+│   ├── DATA_cns_template    # cns_eldo_cai settings (copied to DATA_cns_run)
+│   ├── RadxConvert_cfradial.params
+│   ├── RadxConvert_cfradial_cfac0.params
+│   └── cfac.zero            # all-zero cfac, used if the sweeps carry none
+├── readnetcdf_DBZ_VR -> …   # links to Airborne-Radar-QC executables
+├── cns_eldo_cai -> …
+│
+│   (working directories, not tracked by git)
+├── DATA_cns_run             # cns_eldo_cai input for the current period
+├── swp/                     # DORADE sweep files of the period
+├── fore/                    # links to fore sweeps (N43RF-TM) + cfac.fore
+├── aft/                     # links to aft sweeps  (N43RF-TS) + cfac.aft
+├── cfradial/                # CfRadial files and ray text files (per round)
+├── corrections/             # cns_eldo_cai output (per round)
+└── archive/                 # results of every round
+```
+
+`fore/` and `aft/` contain symbolic links to the files in `swp/`. Editing a sweep in
+solo from `fore/` or `aft/` changes the file in `swp/`.
+
+The NOAA P-3 TDR has two antennas: `N43RF-TM` points fore (tilt +20°) and `N43RF-TS`
+points aft (tilt −20°). `cns_eldo_cai` tells them apart from the sign of the tilt.
+
+## Workflow
+
+### 1. Set up a period
+
+Copy the example config and set the time window and the approximate position of
+the period:
+
+```bash
+cd ~/git/tdr_navcorr
+cp configs/20241008I1_example.sh configs/<case>.sh
+```
+
+```bash
+CASE="20241008I1_leg1"
+RAW_DIRS=(                                   # Sigmet RAW files
+    "${BASE_DIR}/data/raw/TDR/Milton/20241008I1/TM"
+    "${BASE_DIR}/data/raw/TDR/Milton/20241008I1/TS"
+)
+START_TIME="2024-10-08 09:18:00"             # UTC
+END_TIME="2024-10-08 09:28:00"
+LAT_ORIGIN="24.87"                           # approx. lat/lon of the period
+LON_ORIGIN="-87.06"
+```
+
+Then run:
+
+```bash
+./1_prepare_swp.sh configs/<case>.sh
+```
+
+This script:
+
+1. selects the Sigmet RAW files whose file-name time falls in the window,
+2. converts them to DORADE sweep files in `swp/` (`RadxConvert -dorade`),
+3. links the fore sweeps into `fore/` and the aft sweeps into `aft/`,
+4. writes `DATA_cns_run` from `params/DATA_cns_template`, filling in the number
+   of files, the date, the time window and the origin.
+
+It refuses to run if `swp/` or `archive/` already holds a period (see
+[Starting a new period](#starting-a-new-period)).
+
+Check `DATA_cns_run` before going on. The retrieval switches and weights come from
+the template and follow the guide; edit them here if this period needs something
+different.
+
+### 2. Initial correction in solo
+
+Open the sweeps in solo and run these commands on all sweeps ("First Sweep" to
+"Last Sweep"), for both `fore/` and `aft/`:
+
+```text
+copy VEL to VG
+remove-aircraft-motion in VG
+copy VG to VR
+copy WIDTH to SW
+copy SQI to NCP
+```
+
+`VR` must be ground-relative (aircraft motion removed). The navigation code reads
+the fields `DBZ`, `VR`, `SW` and `NCP`.
+
+Optional:
+To check step 2, run `2_print_step2.sh` so that it will print the processes on terminal.
+
+### 3. Run one round of navigation correction
+
+```bash
+./3_run_navcorr.sh
+```
+
+This script:
+
+1. converts `swp/` to CfRadial in `cfradial/`,
+2. runs `readnetcdf_DBZ_VR` to write the ray text files `cfradial/N.txt`,
+3. updates the number of files (line 3) in `DATA_cns_run`,
+4. runs `cns_eldo_cai DATA_cns_run`, which writes `corrections/cfac.fore` and
+   `corrections/cfac.aft`,
+5. saves the round in `archive/`, and writes the sum of all rounds so far to
+   `fore/cfac.fore` and `aft/cfac.aft`.
+
+It prints the corrections of this round for fore and aft.
+
+### 4. Apply the corrections in solo and repeat
+
+Apply the cumulative cfac files in solo, then re-run the step 2 commands that
+rebuild `VR`. For the fore sweeps:
+
+```bash
+cd fore
+export CFAC_FILES="N43RF-TM > cfac.fore"
+# start solo; it should print "Opening cfac file: cfac.fore"
+```
+
+```text
+copy VEL to VG
+remove-aircraft-motion in VG
+copy VG to VR
+```
+
+Then do the same in `aft/` with `export CFAC_FILES="N43RF-TS > cfac.aft"`. When you
+are done, run `unset CFAC_FILES`; otherwise solo looks for the cfac file wherever it
+is started.
+
+Go back to step 3. The corrections should get smaller each round. Stop when they
+are close to zero. The final cfac files to apply to the rest of the flight are
+`fore/cfac.fore` and `aft/cfac.aft` (also saved as `archive/cfac.foreN_total` and
+`archive/cfac.aftN_total`).
+
+## Iterations and cumulative cfac
+
+Each round of `cns_eldo_cai` gives a *residual* correction relative to the cfac
+that was applied in solo before that round. As the guide describes, the cfac to
+apply in the next round is the sum of the residuals of all rounds so far.
+`run_navcorr.sh` does this addition:
+
+| File | Content |
+|---|---|
+| `archive/cfac.foreN`, `archive/cfac.aftN` | residual from round N (as written by `cns_eldo_cai`) |
+| `archive/cfac.foreN_total`, `archive/cfac.aftN_total` | sum of rounds 1…N |
+| `fore/cfac.fore`, `aft/cfac.aft` | same as the latest `_total`; export these to solo |
+| `archive/DATA_cns_runN`, `archive/cns_eldo_caiN.log` | input and log of round N |
+| `archive/config.sh` | config used by `prepare_swp.sh` |
+
+The sum is only correct if the sweeps were re-edited in solo with the previous
+cfac before each round. To guard against double counting, `run_navcorr.sh` stops if
+no file in `swp/` has changed since the previous round. Use
+`./run_navcorr.sh --force` to skip this check, for example after changing only
+`DATA_cns_run`. Note that a forced re-run is still added to the total. If that is
+not what you want, delete the last round's files from `archive/` and restore
+`fore/cfac.fore` and `aft/cfac.aft` from the previous `_total` files first.
+
+## Starting a new period
+
+Save the results you need (the `archive/` directory), then clear the working
+directories:
+
+```bash
+cp archive/ path/to/directory/to/save/the/resutls/
+./start_over.sh
+./1_prepare_swp.sh configs/<new_case>.sh
+```
+
+## Parameters
+
+- `params/DATA_cns_template`: settings for `cns_eldo_cai`. Values follow the guide:
+  `VDOP = 2`, retrieval of tilt, rotation, pitch/heading and range delay for both
+  antennas, retrieval of `dZ_acft` only among the position terms, no `dVH_acft`
+  retrieval, all initial guesses 0. The placeholders `NUMFILES`, `DD MM YYYY`,
+  `HHMMSS_START HHMMSS_STOP` and `LAT_ORIGIN LON_ORIGIN` are filled in by
+  `prepare_swp.sh`. The surface height is a constant 0 km (no DTM), which suits
+  flights over the ocean.
+- `params/RadxConvert_cfradial.params`: swp → CfRadial, written directly to
+  `cfradial/` (no date subdirectory).
+- `params/RadxConvert_cfradial_cfac0.params`: same, but also reads `params/cfac.zero`.
+  `readnetcdf_DBZ_VR` stops if the `*_correction` variables are missing, and
+  DORADE files written by Radx do not provide them. `run_navcorr.sh` uses this file
+  only when the first conversion has no correction variables, so a cfac stored in
+  the sweep files is not overwritten.
+
+## Known issues
+
+- **solo and Radx-written DORADE.** The sweep files in `swp/` are written by
+  RadxConvert. In soloiv, `CFAC_FILES` is read only by the legacy DORADE parser,
+  which according to soloiv's `BUILD_AND_RUN.md` rejects Radx-written DORADE.
+  Check that solo prints `Opening cfac file: …` at start-up; if it does not, the cfac
+  is not being applied.
+- **radarqc cannot replace solo yet.** Airborne-Radar-QC's Ruby interface
+  (`radarqc`) has `setNavigationCorrections` and `removeAircraftMotion`, but its
+  DORADE reader fails on Radx-written DORADE ("Seek Error").
+- **File selection relies on the Sigmet file name.** `prepare_swp.sh` reads the
+  time from names like `3TM241008091844.RAW8KRZ` (2024-10-08 09:18:44 UTC).
+  RadxConvert's archive mode cannot select these files by time.
+
+## Troubleshooting
+
+| Message | Cause / fix |
+|---|---|
+| `Error: field VR not in the sweep files.` | The solo step (step 2) has not been done on `swp/`. |
+| `Error: no sweep file in swp/ changed since round N.` | The cfac of the previous round was not applied in solo. Apply it, or use `--force`. |
+| `Error: swp/ is not empty.` | A period is already set up. See [Starting a new period](#starting-a-new-period). |
+| `readnetcdf_DBZ_VR failed` | See `cfradial/readnetcdf.log`. The program stops at the first missing variable it needs. |
+| `cns_eldo_cai failed` | See `corrections/cns_eldo_cai.log`. Check the date, time window and origin in `DATA_cns_run`. |
+
+## Reference
+
+Georgis, J.-F., F. Roux, and P. H. Hildebrand, 2000: Observation of precipitating
+systems over complex orography with meteorological Doppler radars: A feasibility
+study. *Meteor. Atmos. Phys.*, **72**, 185–202.
