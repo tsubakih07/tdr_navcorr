@@ -18,8 +18,9 @@ set -euo pipefail
 #   2. readnetcdf_DBZ_VR -> cfradial/N.txt
 #   3. cns_eldo_cai DATA_cns_run -> corrections/cfac.aft, cfac.fore
 #   4. archive/cfac.aftN, cfac.foreN   (this round's values)
-#      aft/cfac.aft, fore/cfac.fore    (sum of all rounds so far,
-#                                       to export to solo)
+#      archive/cfac.*N_total           (sum of all rounds so far, m)
+#      aft/cfac.aft, fore/cfac.fore    (same sum, altitude terms in km,
+#                                       to export to soloiv)
 #
 # Then in soloiv, for each of fore/ and aft/:
 #   cd fore; export CFAC_FILES="N43RF-TM > $PWD/cfac.fore"
@@ -157,19 +158,37 @@ add_cfac() {  # add_cfac <previous total or ""> <this round> <output>
         { printf "%s= %8.3f\n", $1, $2 + prev[$1] }
     ' "${1:-/dev/null}" "$2" > "$3.tmp" && mv "$3.tmp" "$3"
 }
+# The sums are kept in archive/ in the units cns_eldo_cai writes
+# (pressure_alt_corr in m), which is also what step 1 needs.
 prev_fore=""; prev_aft=""
-[[ $PREV -ge 1 && -f fore/cfac.fore ]] && prev_fore=fore/cfac.fore
-[[ $PREV -ge 1 && -f aft/cfac.aft ]] && prev_aft=aft/cfac.aft
-add_cfac "$prev_fore" "archive/cfac.fore$N" fore/cfac.fore
-add_cfac "$prev_aft"  "archive/cfac.aft$N"  aft/cfac.aft
-cp fore/cfac.fore "archive/cfac.fore${N}_total"
-cp aft/cfac.aft   "archive/cfac.aft${N}_total"
+if [[ $PREV -ge 1 ]]; then
+    prev_fore="archive/cfac.fore${PREV}_total"
+    prev_aft="archive/cfac.aft${PREV}_total"
+fi
+add_cfac "$prev_fore" "archive/cfac.fore$N" "archive/cfac.fore${N}_total"
+add_cfac "$prev_aft"  "archive/cfac.aft$N"  "archive/cfac.aft${N}_total"
+
+# soloiv (as solo and Radx) takes pressure_alt_corr and radar_alt_corr
+# in km (DORADE correction block); cns_eldo_cai writes them in m.
+# Convert them for the cfac files given to soloiv.
+to_soloiv_cfac() {  # to_soloiv_cfac <total in cns_eldo_cai units> <output>
+    awk -F'=' '
+        { name = $1; gsub(/[ \t]/, "", name) }
+        name == "pressure_alt_corr" || name == "radar_alt_corr" {
+            printf "%s= %10.6f\n", $1, $2 / 1000.; next
+        }
+        { print }
+    ' "$1" > "$2.tmp" && mv "$2.tmp" "$2"
+}
+to_soloiv_cfac "archive/cfac.fore${N}_total" fore/cfac.fore
+to_soloiv_cfac "archive/cfac.aft${N}_total"  aft/cfac.aft
 
 echo ""
 echo "Round $N corrections (archive/cfac.*$N):"
 paste "archive/cfac.fore$N" "archive/cfac.aft$N" | awk -F'\t' '{printf "  fore: %-32s aft: %s\n", $1, $2}'
 echo ""
-echo "Cumulative cfac written to fore/cfac.fore and aft/cfac.aft."
+echo "Cumulative cfac: archive/cfac.fore${N}_total, archive/cfac.aft${N}_total (m);"
+echo "  for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft."
 echo "------------------------------------------------------------"
 echo "Next: in soloiv, on all sweeps of each radar"
 echo "  fore: cd fore; export CFAC_FILES=\"N43RF-TM > $NAV_DIR/fore/cfac.fore\""

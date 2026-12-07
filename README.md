@@ -162,8 +162,10 @@ This script:
 3. updates the number of files (line 3) in `DATA_cns_run`,
 4. runs `cns_eldo_cai DATA_cns_run`, which writes `corrections/cfac.fore` and
    `corrections/cfac.aft`,
-5. saves the round in `archive/`, and writes the sum of all rounds so far to
-   `fore/cfac.fore` and `aft/cfac.aft`.
+5. saves the round in `archive/`, sums all rounds so far into
+   `archive/cfac.foreN_total` and `archive/cfac.aftN_total`, and writes the same sums
+   for soloiv, with the altitude terms in km, to `fore/cfac.fore` and `aft/cfac.aft`
+   (see [Units of the altitude corrections](#units-of-the-altitude-corrections)).
 
 It prints the corrections of this round for fore and aft.
 
@@ -188,10 +190,36 @@ Then do the same in `aft/` with `export CFAC_FILES="N43RF-TS > cfac.aft"`. When 
 are done, run `unset CFAC_FILES`; otherwise solo looks for the cfac file wherever it
 is started.
 
-Go back to step 3. The corrections should get smaller each round. Stop when they
-are close to zero. The final cfac files to apply to the rest of the flight are
-`fore/cfac.fore` and `aft/cfac.aft` (also saved as `archive/cfac.foreN_total` and
-`archive/cfac.aftN_total`).
+### Go back to step 3.
+The corrections should get smaller each round. **Stop when they
+are close to zero.** 
+Below is an example of an output of `3_run_navcorr.sh`:
+
+```text
+Round 3 corrections (archive/cfac.*3):
+  fore: azimuth_corr           =   0.000 aft: azimuth_corr           =   0.000
+  fore: elevation_corr         =   0.000 aft: elevation_corr         =   0.000
+  fore: range_delay_corr       =  -0.130 aft: range_delay_corr       = -12.142
+  fore: longitude_corr         =   0.000 aft: longitude_corr         =   0.000
+  fore: latitude_corr          =   0.000 aft: latitude_corr          =   0.000
+  fore: pressure_alt_corr      =   1.556 aft: pressure_alt_corr      =   1.556
+  fore: radar_alt_corr         =   0.000 aft: radar_alt_corr         =   0.000
+  fore: ew_gndspd_corr         =   0.000 aft: ew_gndspd_corr         =   0.000
+  fore: ns_gndspd_corr         =   0.000 aft: ns_gndspd_corr         =   0.000
+  fore: vert_vel_corr          =   0.000 aft: vert_vel_corr          =   0.000
+  fore: heading_corr           =   0.000 aft: heading_corr           =   0.000
+  fore: roll_corr              =   0.000 aft: roll_corr              =   0.000
+  fore: pitch_corr             =  -0.055 aft: pitch_corr             =  -0.055
+  fore: drift_corr             =   0.092 aft: drift_corr             =   0.092
+  fore: rot_angle_corr         =  -0.006 aft: rot_angle_corr         =   0.007
+  fore: tilt_corr              =   0.043 aft: tilt_corr              =   0.374
+
+Cumulative cfac written to fore/cfac.fore and aft/cfac.aft.
+```
+
+The final cfac files to apply to the rest of the flight are `fore/cfac.fore` and
+`aft/cfac.aft`, which follow the DORADE cfac units. The same sums in the units of
+`cns_eldo_cai` are `archive/cfac.foreN_total` and `archive/cfac.aftN_total`.
 
 ## Iterations and cumulative cfac
 
@@ -203,8 +231,8 @@ apply in the next round is the sum of the residuals of all rounds so far.
 | File | Content |
 |---|---|
 | `archive/cfac.foreN`, `archive/cfac.aftN` | residual from round N (as written by `cns_eldo_cai`) |
-| `archive/cfac.foreN_total`, `archive/cfac.aftN_total` | sum of rounds 1…N |
-| `fore/cfac.fore`, `aft/cfac.aft` | same as the latest `_total`; export these to solo |
+| `archive/cfac.foreN_total`, `archive/cfac.aftN_total` | sum of rounds 1…N, in `cns_eldo_cai` units (altitude terms in m); written to the `*_correction` variables in round N+1 |
+| `fore/cfac.fore`, `aft/cfac.aft` | the latest `_total` with the altitude terms in km; export these to soloiv |
 | `archive/DATA_cns_runN`, `archive/cns_eldo_caiN.log` | input and log of round N |
 | `archive/config.sh` | config used by `prepare_swp.sh` |
 
@@ -213,8 +241,21 @@ cfac before each round. To guard against double counting, `run_navcorr.sh` stops
 no file in `swp/` has changed since the previous round. Use
 `./run_navcorr.sh --force` to skip this check, for example after changing only
 `DATA_cns_run`. Note that a forced re-run is still added to the total. If that is
-not what you want, delete the last round's files from `archive/` and restore
-`fore/cfac.fore` and `aft/cfac.aft` from the previous `_total` files first.
+not what you want, delete the last round's files from `archive/` first. The sums
+start from the previous round's `_total` in `archive/`, and the next run rewrites
+`fore/cfac.fore` and `aft/cfac.aft`.
+
+### Units of the altitude corrections
+
+In the DORADE correction block, `pressure_alt_corr` and `radar_alt_corr` are in km,
+and soloiv (like solo and Radx) reads them so. `cns_eldo_cai` writes
+`pressure_alt_corr` in m (`range_delay_corr` is in m in both). `3_run_navcorr.sh`
+therefore keeps the sums in m in `archive/`, and divides the two altitude terms
+by 1000 for `fore/cfac.fore` and `aft/cfac.aft`.
+
+The m values are also what step 1 needs: RadxConvert copies a cfac value to the
+`*_correction` variable without converting it, and labels it in meters (although
+Radx treats it as km internally), and `readnetcdf_DBZ_VR` reads it as meters.
 
 ## Starting a new period
 
