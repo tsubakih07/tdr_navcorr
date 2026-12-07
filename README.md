@@ -168,6 +168,30 @@ This script:
    (see [Units of the altitude corrections](#units-of-the-altitude-corrections)).
 
 It prints the corrections of this round for fore and aft.
+Below is an example of an output of `3_run_navcorr.sh`:
+
+```text
+Round 5 corrections (archive/cfac.*5):
+  fore: azimuth_corr           =   0.000 aft: azimuth_corr           =   0.000
+  fore: elevation_corr         =   0.000 aft: elevation_corr         =   0.000
+  fore: range_delay_corr       =   4.071 aft: range_delay_corr       = -10.383
+  fore: longitude_corr         =   0.000 aft: longitude_corr         =   0.000
+  fore: latitude_corr          =   0.000 aft: latitude_corr          =   0.000
+  fore: pressure_alt_corr      =   3.364 aft: pressure_alt_corr      =   3.364
+  fore: radar_alt_corr         =   0.000 aft: radar_alt_corr         =   0.000
+  fore: ew_gndspd_corr         =   0.000 aft: ew_gndspd_corr         =   0.000
+  fore: ns_gndspd_corr         =   0.000 aft: ns_gndspd_corr         =   0.000
+  fore: vert_vel_corr          =   0.000 aft: vert_vel_corr          =   0.000
+  fore: heading_corr           =   0.000 aft: heading_corr           =   0.000
+  fore: roll_corr              =   0.000 aft: roll_corr              =   0.000
+  fore: pitch_corr             =  -0.019 aft: pitch_corr             =  -0.019
+  fore: drift_corr             =   0.197 aft: drift_corr             =   0.197
+  fore: rot_angle_corr         =  -0.008 aft: rot_angle_corr         =   0.007
+  fore: tilt_corr              =   0.020 aft: tilt_corr              =   0.345
+
+Cumulative cfac: archive/cfac.fore5_total, archive/cfac.aft5_total (m);
+  for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft.
+```
 
 ### 4. Apply the corrections in solo and repeat
 
@@ -193,28 +217,28 @@ is started.
 ### Go back to step 3.
 The corrections should get smaller each round. **Stop when they
 are close to zero.** 
-Below is an example of an output of `3_run_navcorr.sh`:
 
 ```text
-Round 3 corrections (archive/cfac.*3):
+Round 6 corrections (archive/cfac.*6):
   fore: azimuth_corr           =   0.000 aft: azimuth_corr           =   0.000
   fore: elevation_corr         =   0.000 aft: elevation_corr         =   0.000
-  fore: range_delay_corr       =  -0.130 aft: range_delay_corr       = -12.142
+  fore: range_delay_corr       =   5.422 aft: range_delay_corr       =  -9.491
   fore: longitude_corr         =   0.000 aft: longitude_corr         =   0.000
   fore: latitude_corr          =   0.000 aft: latitude_corr          =   0.000
-  fore: pressure_alt_corr      =   1.556 aft: pressure_alt_corr      =   1.556
+  fore: pressure_alt_corr      =   3.978 aft: pressure_alt_corr      =   3.978
   fore: radar_alt_corr         =   0.000 aft: radar_alt_corr         =   0.000
   fore: ew_gndspd_corr         =   0.000 aft: ew_gndspd_corr         =   0.000
   fore: ns_gndspd_corr         =   0.000 aft: ns_gndspd_corr         =   0.000
   fore: vert_vel_corr          =   0.000 aft: vert_vel_corr          =   0.000
   fore: heading_corr           =   0.000 aft: heading_corr           =   0.000
   fore: roll_corr              =   0.000 aft: roll_corr              =   0.000
-  fore: pitch_corr             =  -0.055 aft: pitch_corr             =  -0.055
-  fore: drift_corr             =   0.092 aft: drift_corr             =   0.092
-  fore: rot_angle_corr         =  -0.006 aft: rot_angle_corr         =   0.007
-  fore: tilt_corr              =   0.043 aft: tilt_corr              =   0.374
+  fore: pitch_corr             =  -0.012 aft: pitch_corr             =  -0.012
+  fore: drift_corr             =   0.289 aft: drift_corr             =   0.289
+  fore: rot_angle_corr         =  -0.010 aft: rot_angle_corr         =   0.005
+  fore: tilt_corr              =   0.017 aft: tilt_corr              =   0.335
 
-Cumulative cfac written to fore/cfac.fore and aft/cfac.aft.
+Cumulative cfac: archive/cfac.fore6_total, archive/cfac.aft6_total (m);
+  for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft.
 ```
 
 The final cfac files to apply to the rest of the flight are `fore/cfac.fore` and
@@ -315,7 +339,7 @@ cp archive/ path/to/directory/to/save/the/resutls/
 | Message | Cause / fix |
 |---|---|
 | `Error: field VR not in the sweep files.` | The solo step (step 2) has not been done on `swp/`. |
-| `Error: no sweep file in swp/ changed since round N.` | The cfac of the previous round was not applied in solo. Apply it, or use `--force`. |
+| `Error: no sweep file in swp/ changed since round N.` | The cfac of the previous round was not applied in solo (step 4). Apply it, or use `--force`. |
 | `Error: swp/ is not empty.` | A period is already set up. See [Starting a new period](#starting-a-new-period). |
 | `readnetcdf_DBZ_VR failed` | See `cfradial/readnetcdf.log`. The program stops at the first missing variable it needs. |
 | `cns_eldo_cai failed` | See `corrections/cns_eldo_cai.log`. Check the date, time window and origin in `DATA_cns_run`. |
