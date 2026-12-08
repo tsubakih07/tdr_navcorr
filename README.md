@@ -47,8 +47,10 @@ tdr_navcorr/
 ├── 1_prepare_swp.sh           # step 1: set up one period
 ├── 2_prepare_step2.sh         # step 2/4: shell in fore/ or aft/ for solo
 ├── 3_run_navcorr.sh           # step 3: one round of navigation correction
+├── 4_select_cfac.sh           # step 5: choose and record the final cfac
 ├── plot_cfac.py             # plot the cfac of all rounds (run by step 3)
-├── start_over.sh              # clean directories
+├── start_over.sh              # clear the working directories (asks first)
+├── lib/common.sh            # helpers sourced by the scripts
 ├── configs/                 # one config per period (time window, origin)
 │   └── 20241008I1_example.sh
 ├── params/
@@ -61,8 +63,8 @@ tdr_navcorr/
 │
 │   (working directories, not tracked by git)
 ├── DATA_cns_run             # cns_eldo_cai input for the current period
-├── fore/                    # CfRadial sweep files, fore (N43RF-TM) + cfac.fore
-├── aft/                     # CfRadial sweep files, aft  (N43RF-TS) + cfac.aft
+├── fore/                    # CfRadial sweep files, fore (e.g. N43RF-TM) + cfac.fore
+├── aft/                     # CfRadial sweep files, aft  (e.g. N43RF-TS) + cfac.aft
 ├── swp/                     # links to all sweep files in fore/ and aft/
 ├── cfradial/                # CfRadial files and ray text files (per round)
 ├── corrections/             # cns_eldo_cai output (per round)
@@ -85,7 +87,8 @@ soloiv saves through a tmp file and a rename, which replaces a symbolic link by 
 new file; this is why the files are in `fore/` and `aft/`, not behind links.
 
 The NOAA P-3 TDR has two antennas: `N43RF-TM` points fore (tilt +20°) and `N43RF-TS`
-points aft (tilt −20°). `cns_eldo_cai` tells them apart from the sign of the tilt.
+points aft (tilt −20°) (`N42RF-TM`, `N42RF-TS` on N42RF). `cns_eldo_cai` tells them
+apart from the sign of the tilt.
 
 ## Workflow
 
@@ -100,7 +103,8 @@ cp configs/20241008I1_example.sh configs/<case>.sh
 ```
 
 ```bash:configs/20241008I1_example.sh
-CASE="20241008I1_leg1"
+BASE_DIR="${HOME}/git/noaa_tdr"              # holds data/raw/TDR
+CASE="20241008I1_example"                    # name of the period
 RAW_DIRS=(                                   # Sigmet RAW files
     "${BASE_DIR}/data/raw/TDR/Milton/20241008I1/TM"
     "${BASE_DIR}/data/raw/TDR/Milton/20241008I1/TS"
@@ -124,7 +128,13 @@ This script:
    sweeps to `fore/` and the aft sweeps to `aft/`,
 3. links all sweep files into `swp/`,
 4. writes `DATA_cns_run` from `params/DATA_cns_template`, filling in the number
-   of files, the date, the time window and the origin.
+   of files, the date, the time window and the origin,
+5. saves the config, the RadxConvert log and the versions of the tools in
+   `archive/` (`config.sh`, `RadxConvert_swp.log`, `versions.txt`).
+
+A window may cross 0 UTC. `cns_eldo_cai` takes the times as HHMMSS of the start
+date and adds 240000 to rays after 0 UTC, so the stop time is written as
+HHMMSS + 240000 (23:55:00–00:05:00 becomes `235500 240500`).
 
 It refuses to run if `swp/`, `fore/`, `aft/` or `archive/` already holds a period (see
 [Starting a new period](#starting-a-new-period)).
@@ -141,6 +151,10 @@ Do this for both `fore/` and `aft/`. Set up the shell with:
 ./2_prepare_step2.sh fore   # cd fore; export CFAC_FILES="N43RF-TM > cfac.fore"
 ./2_prepare_step2.sh aft    # cd aft;  export CFAC_FILES="N43RF-TS > cfac.aft"
 ```
+
+The radar name in `CFAC_FILES` (`N43RF-TM` above) is taken from the sweep file names
+in `fore/` or `aft/` (`cfrad.<start>_to_<end>_<radar>_<scan>.nc`), so the same
+script works for N42RF and N43RF flights.
 
 A script cannot change the directory or the environment of the shell that runs it,
 so `2_prepare_step2.sh` opens a new shell in `fore/` or `aft/` with `CFAC_FILES`
@@ -163,6 +177,12 @@ writes them). soloiv stops with `Unable to open cfac.fore` if `CFAC_FILES` names
 missing file, so the script leaves `CFAC_FILES` unset when the cfac file is not there
 (and unsets any value left in your shell).
 
+From round 2 on, check that soloiv prints `Opening cfac file: cfac.fore` (or
+`cfac.aft`) when it reads the sweeps. soloiv applies a cfac only if the radar name in
+`CFAC_FILES` is part of the first 8 characters of the file's `instrument_name`; if it
+is not, soloiv applies no cfac **and prints nothing**. Without that line, quit solo
+and check the radar name.
+
 `VR` must be ground-relative (aircraft motion removed). The navigation code reads
 the fields `DBZ`, `VR`, `SW` and `NCP`.
 
@@ -177,20 +197,26 @@ This script:
 1. converts `swp/` to CfRadial in `cfradial/`, writing the cfac applied in soloiv
    for this round (the sum of the previous rounds, zero in round 1) to the
    `*_correction` variables, fore and aft separately,
-2. runs `readnetcdf_DBZ_VR` to write the ray text files `cfradial/N.txt`,
+   and checks that every file holds `DBZ`, `VR`, `SW` and `NCP`,
+2. runs `readnetcdf_DBZ_VR` to write the ray text files `cfradial/N.txt`, and checks
+   that it wrote one non-empty text file per CfRadial file (it exits with status 0
+   even when it stops at an error),
 3. updates the number of files (line 3) in `DATA_cns_run`,
 4. runs `cns_eldo_cai DATA_cns_run`, which writes `corrections/cfac.fore` and
    `corrections/cfac.aft`,
 5. saves the round in `archive/`, with the sign of `drift_corr` flipped for soloiv
    (see [Sign of the drift correction](#sign-of-the-drift-correction)), sums all rounds so far into
-   `archive/cfac.foreN_total` and `archive/cfac.aftN_total`, and writes the same sums
+   `archive/cfac.foreN_total_m` and `archive/cfac.aftN_total_m`, and writes the same sums
    for soloiv, with the altitude terms in km, to `fore/cfac.fore` and `aft/cfac.aft`
-   (see [Units of the altitude corrections](#units-of-the-altitude-corrections)),
+   (see [Units of the altitude corrections](#units-of-the-altitude-corrections)).
+   The rest of `corrections/` (`CORNAV_E_*`, `SIS_E_*`, `SURF_E_*`, the cfac files as
+   `cns_eldo_cai` wrote them, the RadxConvert log) goes to `archive/correctionsN/`,
+   and the versions of the tools are appended to `archive/versions.txt`,
 6. runs `plot_cfac.py` to plot the corrections of every round so far
    (`archive/cfac.foreN`, top; `archive/cfac.aftN`, bottom) to
    `archive/cfac_convergence.png` and opens it, to check that they converge to zero.
    Below them, one panel per parameter shows the cumulative cfac after each round
-   (`archive/cfac.*N_total`, fore and aft together), to check that the sums settle.
+   (`archive/cfac.*N_total_m`, fore and aft together), to check that the sums settle.
 
   Example plot:
   ![alt text](image-1.png)
@@ -217,7 +243,7 @@ Round 10 corrections (archive/cfac.*10):
   fore: rot_angle_corr         =  -0.001 aft: rot_angle_corr         =  -0.004
   fore: tilt_corr              =   0.003 aft: tilt_corr              =   0.003
   
-Cumulative cfac: archive/cfac.fore5_total, archive/cfac.aft5_total (m);
+Cumulative cfac: archive/cfac.fore10_total_m, archive/cfac.aft10_total_m (m);
   for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft.
 ```
 
@@ -248,37 +274,63 @@ The script exports the right cfac file for each directory (`cfac.fore` in `fore/
 `cfac.aft` in `aft/`). Type `exit` when you are done, so that `CFAC_FILES` is not
 left set: otherwise solo looks for the cfac file wherever it is started.
 
-### Go back to step 3.
-The corrections should get smaller each round. **Stop when they
-are close to zero.** 
+Then go back to step 3. The corrections should get smaller each round. **Stop when
+they are close to zero.**
 
+### 5. Choose the final cfac
 
-The final cfac files to apply to the rest of the flight are `fore/cfac.fore` and
-`aft/cfac.aft`, which follow the DORADE cfac units. The same sums in the units of
-`cns_eldo_cai` are `archive/cfac.foreN_total` and `archive/cfac.aftN_total`.
+The corrections of round K are the errors that `cns_eldo_cai` still finds with the
+cfac applied in solo before that round, the sum of rounds 1…K−1. As the guide
+describes, adopt the cfac whose corrections came out closest to zero. This is not
+always the last sum: the latest `fore/cfac.fore` and `aft/cfac.aft` have not been
+tested by a round yet.
+
+```bash
+./4_select_cfac.sh                   # table of all rounds
+./4_select_cfac.sh 9 "smallest corrections; round 10 agrees"
+```
+
+Without an argument the script prints one row per round: the largest correction of
+fore and aft (angles in deg, range delay and altitude in m), and the spread of the
+surface height and surface Doppler misfits that `cns_eldo_cai` found with the
+applied cfac (`dZ_surf`, `VDOP_surf` in `archive/cns_eldo_caiK.log`). `*` marks the
+smallest value in each column; the choice is yours. With a round K, it writes the
+cfac tested in round K, in DORADE units (altitude terms in km), to
+`archive/selected/cfac.fore` and `archive/selected/cfac.aft`, and records the round,
+the reason, the date and the table in `archive/selected/selection.txt` (one line per
+choice in `archive/selected/history.txt`). Apply `archive/selected/cfac.*` to the rest
+of the flight.
+
+To adopt the latest sum, apply it in solo and run `./3_run_navcorr.sh` once more, so
+that it is tested as the next round.
 
 ## Iterations and cumulative cfac
 
 Each round of `cns_eldo_cai` gives a *residual* correction relative to the cfac
 that was applied in solo before that round. As the guide describes, the cfac to
 apply in the next round is the sum of the residuals of all rounds so far.
-`run_navcorr.sh` does this addition:
+`3_run_navcorr.sh` does this addition:
 
 | File | Content |
 |---|---|
 | `archive/cfac.foreN`, `archive/cfac.aftN` | residual from round N (as written by `cns_eldo_cai`, except `drift_corr`, whose sign is flipped) |
-| `archive/cfac.foreN_total`, `archive/cfac.aftN_total` | sum of rounds 1…N, in `cns_eldo_cai` units (altitude terms in m); written to the `*_correction` variables in round N+1 |
-| `fore/cfac.fore`, `aft/cfac.aft` | the latest `_total` with the altitude terms in km; export these to soloiv |
+| `archive/cfac.foreN_total_m`, `archive/cfac.aftN_total_m` | sum of rounds 1…N, in `cns_eldo_cai` units (**altitude terms in m**); written to the `*_correction` variables in round N+1. Do not give these to soloiv |
+| `fore/cfac.fore`, `aft/cfac.aft` | the latest `_total_m` with the altitude terms in **km**; export these to soloiv |
+| `archive/selected/cfac.fore`, `archive/selected/cfac.aft` | the final cfac chosen with `4_select_cfac.sh` (km), with `selection.txt` |
 | `archive/DATA_cns_runN`, `archive/cns_eldo_caiN.log` | input and log of round N |
-| `archive/config.sh` | config used by `prepare_swp.sh` |
+| `archive/correctionsN/` | the other output of round N (`CORNAV_E_*`, `SIS_E_*`, `SURF_E_*`, …) |
+| `archive/config.sh`, `archive/RadxConvert_swp.log` | config and RadxConvert log of `1_prepare_swp.sh` |
+| `archive/versions.txt` | commits of tdr_navcorr, soloiv and Airborne-Radar-QC and the RadxConvert path, at step 1 and at each round |
 
 The sum is only correct if the sweeps were re-edited in solo with the previous
-cfac before each round. To guard against double counting, `run_navcorr.sh` stops if
-no file in `swp/` has changed since the previous round. Use
-`./run_navcorr.sh --force` to skip this check, for example after changing only
+cfac before each round. To guard against double counting, `3_run_navcorr.sh` stops
+unless every sweep file in `fore/` and in `aft/` has changed since the previous round,
+and lists the files that have not (re-editing only one radar would add the same
+correction to the other radar's total twice). Use
+`./3_run_navcorr.sh --force` to skip this check, for example after changing only
 `DATA_cns_run`. Note that a forced re-run is still added to the total. If that is
 not what you want, delete the last round's files from `archive/` first. The sums
-start from the previous round's `_total` in `archive/`, and the next run rewrites
+start from the previous round's `_total_m` in `archive/`, and the next run rewrites
 `fore/cfac.fore` and `aft/cfac.aft`.
 
 ### Units of the altitude corrections
@@ -287,7 +339,11 @@ In the DORADE correction block, `pressure_alt_corr` and `radar_alt_corr` are in 
 and soloiv (like solo and Radx) reads them so. `cns_eldo_cai` writes
 `pressure_alt_corr` in m (`range_delay_corr` is in m in both). `3_run_navcorr.sh`
 therefore keeps the sums in m in `archive/`, and divides the two altitude terms
-by 1000 for `fore/cfac.fore` and `aft/cfac.aft`.
+by 1000 for `fore/cfac.fore` and `aft/cfac.aft`. The two kinds look the same, and
+mixing them up shifts the altitude correction by a factor of 1000, so the files in
+m end in `_m` (`archive/cfac.*N_total_m`); files without it that you give to soloiv
+are in km. (Older runs named the sums `cfac.*N_total`; `3_run_navcorr.sh` and
+`4_select_cfac.sh` rename them.)
 
 The m values are also what step 1 needs: RadxConvert copies a cfac value to the
 `*_correction` variable without converting it, and labels it in meters (although
@@ -313,16 +369,32 @@ sign. Written as is, the drift correction doubled every round
 to `archive/`. `corrections/cfac.*` keep the values as `cns_eldo_cai` wrote them.
 Pitch, rotation and tilt corrections have the same sign in both programs.
 
+### Versions of the tools
+
+Each run of `1_prepare_swp.sh` and `3_run_navcorr.sh` appends to `archive/versions.txt`
+the commit and branch of tdr_navcorr, soloiv and Airborne-Radar-QC (with "uncommitted
+changes" if the checkout has any) and the path of RadxConvert (with Homebrew it holds
+the LROSE version, e.g. `.../lrose-core/core-20261006/bin/RadxConvert`). soloiv is
+looked up in `~/git/soloiv`; set `SOLOIV_DIR` if it is elsewhere. This records the
+soloiv checkout when the round runs, which is the one used for the solo step unless it
+was rebuilt in between. A commit with uncommitted changes cannot be rebuilt exactly,
+so commit the tools before a run whose results you will publish.
+
 ## Starting a new period
 
-Save the results you need (the `archive/` directory), then clear the working
-directories:
+Save the results you need (the `archive/` directory, with the final cfac in
+`archive/selected/`), then clear the working directories:
 
 ```bash
-cp archive/ path/to/directory/to/save/the/resutls/
+cp -R archive path/to/results/<case>    # no trailing slash on archive
 ./start_over.sh
 ./1_prepare_swp.sh configs/<new_case>.sh
 ```
+
+`start_over.sh` deletes everything in `swp/`, `fore/`, `aft/`, `archive/`,
+`corrections/` and `cfradial/` of the directory that holds it (wherever you run it
+from). It lists what it will delete, says how many rounds `archive/` holds, and
+deletes only if you type `yes`.
 
 ## Parameters
 
@@ -331,15 +403,15 @@ cp archive/ path/to/directory/to/save/the/resutls/
   antennas, retrieval of `dZ_acft` only among the position terms, no `dVH_acft`
   retrieval, all initial guesses 0. The placeholders `NUMFILES`, `DD MM YYYY`,
   `HHMMSS_START HHMMSS_STOP` and `LAT_ORIGIN LON_ORIGIN` are filled in by
-  `prepare_swp.sh`. The surface height is a constant 0 km (no DTM), which suits
+  `1_prepare_swp.sh`. The surface height is a constant 0 km (no DTM), which suits
   flights over the ocean.
 - `params/RadxConvert_cfradial.params`: swp → CfRadial, written directly to
   `cfradial/` (no date subdirectory).
 - `params/RadxConvert_cfradial_cfac0.params`: same, but also reads a cfac file
   (`params/cfac.zero` as written). `3_run_navcorr.sh` copies it to
   `corrections/RadxConvert.params` with the path set to the cfac of the round
-  (`params/cfac.zero` in round 1, `archive/cfac.foreN_total` /
-  `archive/cfac.aftN_total` of the previous round after that). RadxConvert writes
+  (`params/cfac.zero` in round 1, `archive/cfac.foreN_total_m` /
+  `archive/cfac.aftN_total_m` of the previous round after that). RadxConvert writes
   the values unchanged (m, deg) to the `*_correction` variables, which
   `readnetcdf_DBZ_VR` needs and `cns_eldo_cai` applies to the aircraft attitude
   and position. The sweep files themselves carry no correction factors.
@@ -356,13 +428,13 @@ cp archive/ path/to/directory/to/save/the/resutls/
   to the `*_correction` variables itself (see [Parameters](#parameters)). This
   assumes the sweeps were edited with `fore/cfac.fore` and `aft/cfac.aft` as left by
   the previous round.
-- **`readnetcdf_DBZ_VR` exits with status 0 on errors.** When it stops at a missing
-  variable, `3_run_navcorr.sh` only fails later, at `cns_eldo_cai`. Check
+- **`readnetcdf_DBZ_VR` exits with status 0 on errors.** `3_run_navcorr.sh` checks
+  instead that it wrote one text file per CfRadial file. If not, see
   `cfradial/readnetcdf.log`.
 - **radarqc cannot replace solo yet.** Airborne-Radar-QC's Ruby interface
   (`radarqc`) has `setNavigationCorrections` and `removeAircraftMotion`, but its
   DORADE reader fails on Radx-written DORADE ("Seek Error").
-- **File selection relies on the Sigmet file name.** `prepare_swp.sh` reads the
+- **File selection relies on the Sigmet file name.** `1_prepare_swp.sh` reads the
   time from names like `3TM241008091844.RAW8KRZ` (2024-10-08 09:18:44 UTC).
   RadxConvert's archive mode cannot select these files by time.
 
@@ -370,10 +442,11 @@ cp archive/ path/to/directory/to/save/the/resutls/
 
 | Message | Cause / fix |
 |---|---|
-| `Error: field VR not in the sweep files.` | The solo step (step 2) has not been done on `swp/`. |
-| `Error: no sweep file in swp/ changed since round N.` | The cfac of the previous round was not applied in solo (step 4). Apply it, or use `--force`. |
+| `Error: K field(s) missing in the sweep files:` | The solo step (step 2) has not been done on the files listed (all sweeps of both radars). |
+| `Error: readnetcdf_DBZ_VR wrote K of M text files` | See `cfradial/readnetcdf.log`. The program stops at the first missing variable it needs. |
+| `Error: K of M sweep files in fore/ (aft/) not changed since round N:` | The cfac of the previous round was not applied in solo to all sweeps of that radar. Apply it (`./2_prepare_step2.sh fore` or `aft`), or use `--force`. |
 | `Error: swp/ is not empty.` | A period is already set up. See [Starting a new period](#starting-a-new-period). |
-| `readnetcdf_DBZ_VR failed` | See `cfradial/readnetcdf.log`. The program stops at the first missing variable it needs. |
+| `Error: cannot get one radar name from the sweep file names` | `fore/` or `aft/` holds files of more than one radar, or names not in the form `cfrad.<start>_to_<end>_<radar>_<scan>.nc`. |
 | `cns_eldo_cai failed` | See `corrections/cns_eldo_cai.log`. Check the date, time window and origin in `DATA_cns_run`. |
 
 ## Reference

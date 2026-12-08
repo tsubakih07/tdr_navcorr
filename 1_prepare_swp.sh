@@ -15,6 +15,7 @@ set -euo pipefail
 #   swp/      symlinks to all sweep files in fore/ and aft/
 #             (read by 3_run_navcorr.sh)
 #   DATA_cns_run  from params/DATA_cns_template (date, time, origin)
+#   archive/config.sh, archive/RadxConvert_swp.log, archive/versions.txt
 #
 # The sweep files are CfRadial (CfRadial1), one file per sweep. soloiv
 # (branch fix/issue-25-editor-bugs or later) writes an edit back to the
@@ -38,6 +39,8 @@ if [[ ! -f "$CONFIG" ]]; then
 fi
 
 NAV_DIR="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=lib/common.sh
+source "$NAV_DIR/lib/common.sh"
 CONFIG="$(cd "$(dirname "$CONFIG")" && pwd)/$(basename "$CONFIG")"
 cd "$NAV_DIR"
 
@@ -59,12 +62,30 @@ if [[ ${#t0} -ne 14 || ${#t1} -ne 14 ]]; then
     echo "Error: START_TIME/END_TIME must look like 'YYYY-MM-DD hh:mm:ss'"
     exit 1
 fi
+if [[ ! "$t1" > "$t0" ]]; then
+    echo "Error: END_TIME must be after START_TIME"
+    exit 1
+fi
+# cns_eldo_cai takes the time window as HHMMSS of the start date. A ray
+# after 0 UTC gets 240000 added, so a window that crosses 0 UTC ends at
+# HHMMSS + 240000 (e.g. 23:55:00-00:05:00 -> 235500 240500).
+hms_start="${t0:8:6}"
+hms_stop="${t1:8:6}"
+if [[ "${t1:0:8}" != "${t0:0:8}" ]]; then
+    if [[ ! "$hms_stop" < "$hms_start" ]]; then
+        echo "Error: the window is longer than 24 hours"
+        exit 1
+    fi
+    hms_stop=$((10#$hms_stop + 240000))
+    echo "Window crosses 0 UTC: HHMMSS_STOP written as $hms_stop"
+fi
 
 # Refuse to overwrite a period that is already being worked on
 for d in swp fore aft archive; do
     if [[ -d "$d" && -n "$(ls -A "$d")" ]]; then
-        echo "Error: $d/ is not empty. Save what you need, then clear it:"
-        echo "  rm -rf swp/* fore/* aft/* archive/* corrections/* cfradial/*"
+        echo "Error: $d/ is not empty. Save archive/ if you need it"
+        echo "(cp -R archive path/to/results/<case>), then clear the working"
+        echo "directories with ./start_over.sh"
         exit 1
     fi
 done
@@ -98,9 +119,10 @@ echo "Window: $START_TIME - $END_TIME (${#files[@]} raw files)"
 mkdir -p swp fore aft archive corrections cfradial
 tmpdir="$(mktemp -d "$NAV_DIR/swp/.convert.XXXXXX")"
 echo "Converting to CfRadial sweep files..."
+# The log goes to archive/: corrections/ is cleared every round.
 RadxConvert -cfradial -outdir "$tmpdir" -f "${files[@]}" \
-    > corrections/RadxConvert_swp.log 2>&1 || {
-    echo "Error: RadxConvert failed, see corrections/RadxConvert_swp.log"
+    > archive/RadxConvert_swp.log 2>&1 || {
+    echo "Error: RadxConvert failed, see archive/RadxConvert_swp.log"
     rm -rf "$tmpdir"
     exit 1
 }
@@ -123,7 +145,7 @@ rm -rf "$tmpdir"
 
 NUMFILES=$((nfore + naft))
 if [[ $NUMFILES -eq 0 ]]; then
-    echo "Error: RadxConvert wrote no sweep files, see corrections/RadxConvert_swp.log"
+    echo "Error: RadxConvert wrote no sweep files, see archive/RadxConvert_swp.log"
     exit 1
 fi
 echo "Sweep files: $NUMFILES (fore $nfore, aft $naft)"
@@ -136,10 +158,11 @@ fi
 # ------------------------------------------------------------
 sed -e "s/^NUMFILES /${NUMFILES} /" \
     -e "s/^DD MM YYYY /${t0:6:2} ${t0:4:2} ${t0:0:4} /" \
-    -e "s/^HHMMSS_START HHMMSS_STOP /${t0:8:6} ${t1:8:6} /" \
+    -e "s/^HHMMSS_START HHMMSS_STOP /${hms_start} ${hms_stop} /" \
     -e "s/^LAT_ORIGIN LON_ORIGIN /${LAT_ORIGIN} ${LON_ORIGIN} /" \
     params/DATA_cns_template > DATA_cns_run
 cp "$CONFIG" archive/config.sh
+record_versions "$NAV_DIR" "step 1 (1_prepare_swp.sh)" >> archive/versions.txt
 
 cat <<EOF
 Step 1: Completed.

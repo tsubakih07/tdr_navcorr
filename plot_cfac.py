@@ -1,6 +1,7 @@
 """Plot the per-round cfac corrections (archive/cfac.foreN, archive/cfac.aftN)
 to check whether they converge toward zero, and the cumulative cfac
-(archive/cfac.foreN_total, archive/cfac.aftN_total).
+(archive/cfac.foreN_total_m, archive/cfac.aftN_total_m; altitude terms in m;
+older runs named them ..._total).
 
 Upper part: correction of each round, fore (top) and aft (bottom).
 x = round, y = correction of that round (symlog scale, so both the large
@@ -57,7 +58,7 @@ def load(radar, suffix=""):
 
 
 data = {r: load(r) for r in ("fore", "aft")}
-totals = {r: load(r, "_total") for r in ("fore", "aft")}
+totals = {r: load(r, "_total(?:_m)?") for r in ("fore", "aft")}
 params = list(data["fore"][1][0].keys())  # 16 parameters, file order
 
 nonzero = [p for p in params
@@ -141,7 +142,7 @@ for ax in tax[len(nonzero):]:
 for ax in tax[-ncol_tot:]:
     ax.set_xlabel("Round", fontsize=10)
     ax.set_xticks(totals["fore"][0])
-sub_total.suptitle("cumulative cfac after each round (archive/cfac.*N_total)",
+sub_total.suptitle("cumulative cfac after each round (archive/cfac.*N_total_m)",
                    fontsize=14)
 sub_total.legend([Line2D([], [], color="#666666", ls="-", marker="o", ms=5),
                   Line2D([], [], color="#666666", ls="--", marker="s", ms=5,
