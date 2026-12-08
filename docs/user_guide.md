@@ -1,0 +1,545 @@
+# tdr_navcorr User Guide
+
+Navigation and pointing corrections (cfac) for the NOAA P-3 Tail Doppler Radar.
+Applies to tdr_navcorr commit `6d013ed` (December 8, 2026) and later. Last updated December 8, 2026.
+
+> [!NOTE]
+> **Status.** The workflow has been tested on one calibration period so far (2024-10-08
+> 09:18–09:28 UTC, N43RF, Hurricane Milton). The sign change of `drift_corr`
+> ([Section 7.2](#72-sign-of-the-drift-correction)) has not yet been checked on N42RF or on
+> other periods.
+
+tdr_navcorr finds the navigation and pointing corrections (cfac files) for the fore and aft
+antennas of the NOAA P-3 Tail Doppler Radar (TDR) from a short straight-and-level flight
+segment. The scripts wrap the navigation code of
+[Airborne-Radar-QC](https://github.com/mmbell/Airborne-Radar-QC) and keep track of the rounds,
+the sums and the units. The only manual part is rebuilding the Doppler velocity in soloiv
+between rounds.
+
+This guide walks through one calibration period from start to finish, then explains the files,
+the default settings and the common errors. The [README](../README.md) has the design notes
+behind the scripts.
+
+## Contents
+
+1. [How it works](#1-how-it-works)
+2. [Quick start](#2-quick-start)
+3. [One-time setup](#3-one-time-setup)
+4. [Choose a calibration period](#4-choose-a-calibration-period)
+5. [Step by step](#5-step-by-step)
+6. [Files and units](#6-files-and-units)
+7. [Things to know](#7-things-to-know)
+8. [Default settings (DATA_cns_run)](#8-default-settings-data_cns_run)
+9. [Troubleshooting](#9-troubleshooting)
+10. [Known issues and open questions](#10-known-issues-and-open-questions)
+11. [References](#11-references)
+
+## 1. How it works
+
+The method uses the echo from the Earth's surface, whose height and velocity are known: in the
+default settings the surface lies at a constant 0 km and does not move. During a
+straight-and-level leg, `cns_eldo_cai` (Airborne-Radar-QC, based on Georgis et al. 2000)
+compares the surface height seen by the radar with that level, and the surface Doppler velocity
+with zero. From the misfits it solves for the errors in tilt, rotation angle, pitch, heading,
+range delay and aircraft altitude. Tilt, rotation angle and range delay are solved separately
+for the fore and aft antennas.
+
+The correction is iterative. Each round finds the errors that remain with the cfac applied in
+soloiv before it, and the cfac for the next round is the sum of all rounds so far. You repeat
+rounds until the corrections are close to zero, then adopt the cfac that tested best.
+
+| Step | Command | Where | What happens |
+|---|---|---|---|
+| 1 | `./1_prepare_swp.sh configs/<case>.sh` | Terminal | Converts the Sigmet RAW files of the period to CfRadial sweep files, splits them into `fore/` and `aft/`, and writes `DATA_cns_run`. |
+| 2 | `./2_prepare_step2.sh fore`, then `aft` | Terminal, then soloiv (by hand) | Rebuilds the ground-relative velocity `VR` in every sweep (and `SW`, `NCP` in round 1). |
+| 3 | `./3_run_navcorr.sh` | Terminal | Runs one round of `cns_eldo_cai`, saves it, updates the cumulative cfac and plots all rounds. |
+| 4 | Steps 2 and 3 again | soloiv, then terminal | Applies the latest cumulative cfac in soloiv and tests it in the next round. |
+| 5 | `./4_select_cfac.sh [K "reason"]` | Terminal | Shows a table of all rounds and records the cfac you adopt. |
+| 6 | `cp -R archive …`, `./start_over.sh` | Terminal | Saves the results and clears the working directories for the next period. |
+
+## 2. Quick start
+
+The whole procedure for one period, once the software is set up ([Section 3](#3-one-time-setup)):
+
+```bash
+cd ~/git/tdr_navcorr
+cp configs/20241008I1_example.sh configs/<case>.sh   # then edit it
+./1_prepare_swp.sh configs/<case>.sh
+
+# Round 1: rebuild VR in soloiv, fore and aft
+./2_prepare_step2.sh fore   # start soloiv here, run the 5 commands, exit
+./2_prepare_step2.sh aft    # same for aft, exit
+./3_run_navcorr.sh
+
+# Rounds 2, 3, ...: apply the latest cfac, rebuild VR, run the next round
+./2_prepare_step2.sh fore   # check "Opening cfac file", run the 3 commands, exit
+./2_prepare_step2.sh aft
+./3_run_navcorr.sh          # repeat until the corrections are close to zero
+
+./4_select_cfac.sh                       # table of all rounds
+./4_select_cfac.sh <K> "<reason>"        # record the final cfac
+cp -R archive path/to/results/<case>     # save before clearing
+./start_over.sh
+```
+
+soloiv Editor commands, run on all sweeps (First Sweep to Last Sweep):
+
+**Round 1** (all five):
+
+```text
+copy VEL to VG
+remove-aircraft-motion in VG
+copy VG to VR
+copy WIDTH to SW
+copy SQI to NCP
+```
+
+**Round 2 onward** (first three only):
+
+```text
+copy VEL to VG
+remove-aircraft-motion in VG
+copy VG to VR
+```
+
+## 3. One-time setup
+
+### 3.1 Software
+
+- **Airborne-Radar-QC** navigation tools (`readnetcdf_DBZ_VR`, `cns_eldo_cai`). On Apple Silicon
+  with Homebrew they build with the command below; adjust `NETCDF` and the library paths on other
+  machines.
+
+  ```bash
+  cd ~/git/Airborne-Radar-QC/navigation
+  make NETCDF=/opt/homebrew \
+       FFLAGS="-g -fallow-argument-mismatch -std=legacy" \
+       CLIBS="-L/opt/homebrew/lib -lgeotiff -ltiff" \
+       CFLAGS="-g -I/opt/homebrew/include"
+  ```
+
+- **Links to the two programs** in your tdr_navcorr directory. They are machine-specific and not
+  tracked by git:
+
+  ```bash
+  cd ~/git/tdr_navcorr
+  ln -s /path/to/Airborne-Radar-QC/navigation/readnetcdf_DBZ_VR .
+  ln -s /path/to/Airborne-Radar-QC/navigation/cns_eldo_cai .
+  ```
+
+- **RadxConvert** (LROSE) and **ncdump** (netCDF) on your `PATH`.
+- **Python with matplotlib** for the convergence plot. `3_run_navcorr.sh` uses `$PYTHON` if set,
+  otherwise the first of `python3`, `python` and `~/miniconda3/envs/noaa_tdr/bin/python` that can
+  import matplotlib. Without one it skips the plot.
+- **soloiv**, branch `fix/issue-25-editor-bugs` or later. Older versions save an edit as a new
+  file, ignore `CFAC_FILES` and drop the wind variables. If your soloiv checkout is not
+  `~/git/soloiv`, set `SOLOIV_DIR` so that its version is recorded.
+
+### 3.2 Check
+
+```bash
+which RadxConvert ncdump
+ls -l readnetcdf_DBZ_VR cns_eldo_cai   # both should point to the built programs
+```
+
+## 4. Choose a calibration period
+
+- About **10 minutes of straight-and-level flight**.
+- Clear air, where the surface shows up clearly in reflectivity, is best. Light rain is still usable.
+- Over land the surface does not move, which is ideal. Flight over the ocean is still usable (but
+  see [Section 10](#10-known-issues-and-open-questions)).
+- In hurricane flights, inbound and outbound legs are usually good.
+- Cai et al. (2018) suggest legs of at least about 5 minutes, flown smoothly at about 3 km above
+  ground or higher, because turbulence adds errors.
+- Note the start and end times (UTC) and the approximate latitude and longitude of the leg, for
+  example from the aircraft GPS data in the TDR RAW or CfRadial files.
+
+One period gives one pair of cfac files (fore and aft), which you then apply to the rest of the
+flight.
+
+## 5. Step by step
+
+### Step 1: Set up the period
+
+Copy the example config and edit it:
+
+```bash
+cp configs/20241008I1_example.sh configs/<case>.sh
+```
+
+```bash
+BASE_DIR="${HOME}/git/noaa_tdr"              # holds data/raw/TDR
+CASE="20241008I1_example"                    # name of the period
+RAW_DIRS=(                                   # Sigmet RAW files
+    "${BASE_DIR}/data/raw/TDR/Milton/20241008I1/TM"
+    "${BASE_DIR}/data/raw/TDR/Milton/20241008I1/TS"
+)
+START_TIME="2024-10-08 09:18:00"             # UTC
+END_TIME="2024-10-08 09:28:00"
+LAT_ORIGIN="24.87"                           # approx. lat/lon of the period
+LON_ORIGIN="-87.06"
+```
+
+`TM` holds the fore antenna (tilt +20°) and `TS` the aft antenna (tilt −20°). Times are UTC in
+the form `YYYY-MM-DD hh:mm:ss`. Then run:
+
+```bash
+./1_prepare_swp.sh configs/<case>.sh
+```
+
+The script:
+
+1. selects the Sigmet RAW files whose file-name time falls in the window (for example
+   `3TM241008091844.RAW8KRZ` is 2024-10-08 09:18:44 UTC);
+2. converts them to CfRadial sweep files and moves the fore sweeps to `fore/` and the aft sweeps
+   to `aft/`;
+3. links all sweep files into `swp/`;
+4. writes `DATA_cns_run` from `params/DATA_cns_template`, filling in the number of files, the
+   date, the time window and the origin;
+5. saves the config, the RadxConvert log and the tool versions in `archive/` (`config.sh`,
+   `RadxConvert_swp.log`, `versions.txt`).
+
+It refuses to run while `swp/`, `fore/`, `aft/` or `archive/` already holds a period (see
+[Step 6](#step-6-save-the-results-and-start-a-new-period)). A window may cross 0 UTC: the stop
+time is then written as HHMMSS + 240000, as `cns_eldo_cai` expects (23:55:00–00:05:00 becomes
+`235500 240500`).
+
+Before going on, look at the sweep files in `fore/` and `aft/`, and at the settings in
+`DATA_cns_run` ([Section 8](#8-default-settings-data_cns_run)).
+
+### Step 2: Rebuild VR in soloiv (round 1)
+
+Do this for the fore antenna, then for the aft antenna.
+
+1. Run `./2_prepare_step2.sh fore`. It opens a new shell in `fore/` and prints the radar name,
+   taken from the sweep file names, and the commands. In round 1 there is no cfac file yet, so
+   `CFAC_FILES` is left unset.
+2. Start soloiv from that shell and open the sweeps.
+3. Right-click in the soloiv window and choose **Editor** (Figure 1a).
+4. Paste the five round-1 commands into **Commands For Each Ray**. Click **First Sweep** and
+   **Last Sweep** (Start Time shows 0 and Stop Time −1), then **OK Do It!** (Figure 2). It takes
+   a few seconds.
+5. To check, right-click and choose **Parameters + Colors**: `VG`, `VR`, `SW` and `NCP` should
+   be listed (Figure 1b).
+6. Close soloiv and type `exit`. You are back in tdr_navcorr, and `CFAC_FILES` is gone with that
+   shell. Repeat with `./2_prepare_step2.sh aft`.
+
+![soloiv right-click menu with the Editor entry](img/soloiv_menu.png)
+![soloiv Parameters and Colors window listing VG, VR, SW and NCP](img/soloiv_parameters.png)
+
+*Figure 1. (a) Right-click menu of soloiv, with Editor. (b) Parameters + Colors after the
+round-1 commands: VG, VR, SW and NCP are listed.*
+
+![soloiv Editor with the round-1 commands and the First Sweep and Last Sweep buttons](img/soloiv_editor.png)
+
+*Figure 2. soloiv Editor with the round-1 commands in Commands For Each Ray. First Sweep and
+Last Sweep set Start Time 0 and Stop Time −1, so OK Do It! applies the commands to all sweeps.*
+
+> [!NOTE]
+> `VR` must be ground-relative, with the aircraft motion removed: the default `DATA_cns_run`
+> uses `VDOP = 2`, which takes `VR` as it is. The navigation code reads the fields `DBZ`, `VR`,
+> `SW` and `NCP`. Always edit in `fore/` and `aft/`, where `2_prepare_step2.sh` starts the
+> shell, not through the links in `swp/`.
+
+### Step 3: Run one round
+
+```bash
+./3_run_navcorr.sh
+```
+
+In order, the script:
+
+1. from round 2 on, stops unless every sweep file in `fore/` and in `aft/` has changed since the
+   previous round, and lists the files that have not;
+2. converts `swp/` to CfRadial in `cfradial/`, writing the cfac applied in soloiv (the sum of the
+   previous rounds; zero in round 1) to the `*_correction` variables, fore and aft separately,
+   and checks that every file holds `DBZ`, `VR`, `SW` and `NCP`;
+3. runs `readnetcdf_DBZ_VR` and checks that it wrote one non-empty text file per CfRadial file
+   (the program exits with status 0 even when it stops at an error);
+4. updates the number of files in `DATA_cns_run` and runs `cns_eldo_cai`;
+5. saves the round in `archive/` (with the sign of `drift_corr` flipped for soloiv;
+   [Section 7.2](#72-sign-of-the-drift-correction)), adds it to the cumulative cfac, writes
+   `fore/cfac.fore` and `aft/cfac.aft` for soloiv, keeps the rest of the `cns_eldo_cai` output in
+   `archive/correctionsN/` and appends the tool versions to `archive/versions.txt`;
+6. plots all rounds to `archive/cfac_convergence.png` and opens it.
+
+After each round, check the convergence plot (Figure 3). The upper panels show the correction
+found in each round, which should fall toward zero. The lower panels show the cumulative cfac
+after each round, which should settle. Angles are in degrees; range delay and altitude are in
+metres.
+
+![Convergence plot of the cfac corrections over ten rounds, fore and aft, with the cumulative cfac below](../image-1.png)
+
+*Figure 3. Convergence plot (`archive/cfac_convergence.png`) for the test period, 2024-10-08
+09:18–09:28 UTC (Hurricane Milton, N43RF). Rounds 1–6 were run before the drift-sign fix, so the
+drift correction doubled each round and its sum reached 2.3°. Round 7 removed it, and by rounds
+9–10 the corrections are close to zero.*
+
+The script also prints the corrections of the round, fore and aft side by side. Excerpt from
+round 10 of the test period (`...` stands for lines that are 0.000):
+
+```text
+Round 10 corrections (archive/cfac.*10):
+  ...
+  fore: range_delay_corr       =   3.437 aft: range_delay_corr       =   3.436
+  ...
+  fore: pressure_alt_corr      =   2.550 aft: pressure_alt_corr      =   2.550
+  ...
+  fore: pitch_corr             =  -0.004 aft: pitch_corr             =  -0.004
+  fore: drift_corr             =   0.000 aft: drift_corr             =   0.000
+  fore: rot_angle_corr         =  -0.001 aft: rot_angle_corr         =  -0.004
+  fore: tilt_corr              =   0.003 aft: tilt_corr              =   0.003
+
+Cumulative cfac: archive/cfac.fore10_total_m, archive/cfac.aft10_total_m (m);
+  for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft.
+```
+
+> [!NOTE]
+> `./3_run_navcorr.sh --force` skips the check in item 1, for example after you change only
+> `DATA_cns_run`. A forced run is still added to the total; if that is not what you want, delete
+> the last round's files from `archive/` first.
+
+### Step 4: Apply the corrections and repeat
+
+1. Run `./2_prepare_step2.sh fore`. `CFAC_FILES` now names `fore/cfac.fore`, the cumulative cfac
+   written by the last round.
+2. Start soloiv from that shell. When it reads the sweeps it must print
+   `Opening cfac file: cfac.fore`. If it does not, the cfac is **not** applied: soloiv says
+   nothing when the radar name in `CFAC_FILES` does not match the files. Quit and check the
+   radar name.
+3. In the Editor, run the first three commands on all sweeps: `copy VEL to VG`,
+   `remove-aircraft-motion in VG`, `copy VG to VR`.
+4. Close soloiv, type `exit`, and do the same with `./2_prepare_step2.sh aft`.
+5. Run `./3_run_navcorr.sh`.
+
+> [!IMPORTANT]
+> Re-edit every sweep of both antennas before each round. The cumulative sums assume it: a radar
+> left out would get the same correction added to its total twice. `3_run_navcorr.sh` stops if
+> any sweep file in `fore/` or `aft/` has not changed since the previous round.
+
+**When to stop.** Stop when the corrections of a round are close to zero and the cumulative
+values in the lower panels have settled. In the test period, after the drift fix the largest
+angle correction fell to about 0.003° (rounds 9–10), while the range-delay and altitude
+corrections kept moving by a few metres from round to round. There is no fixed threshold yet
+([Section 10](#10-known-issues-and-open-questions)).
+
+### Step 5: Choose the final cfac
+
+Round K tests the cfac that was applied before it, the sum of rounds 1 to K−1. As the navigation
+correction guide describes, adopt the cfac whose corrections came out closest to zero. This is
+not always the latest sum: `fore/cfac.fore` and `aft/cfac.aft` after the last round have not
+been tested yet.
+
+```bash
+./4_select_cfac.sh
+```
+
+This prints one row per round:
+
+- `angle` (deg): the largest |correction| among the angles, fore and aft;
+- `range_delay`, `alt` (m): the largest |range_delay_corr| and |pressure_alt_corr|;
+- `dZsurf_sd` (m), `VDOPsurf_sd` (m/s): the spread of the surface-height and surface-Doppler
+  misfits that `cns_eldo_cai` found with the applied cfac;
+- `*`: the smallest value in each column. The choice is yours.
+
+Example for the test period:
+
+```text
+round  cfac applied                angle  range_delay       alt  dZsurf_sd  VDOPsurf_sd
+                                   (deg)          (m)       (m)        (m)        (m/s)
+    1  zero                       0.425      244.780   143.547    196.208        1.474
+    2  round 1                    0.075        2.157     0.995    183.623        1.381
+    3  sum of rounds 1-2          0.149        2.043     1.327    184.641        1.393
+    4  sum of rounds 1-3          0.295        3.992     3.060    183.526        1.461
+    5  sum of rounds 1-4          0.588        3.760     2.460    184.578        1.692
+    6  sum of rounds 1-5          1.171        6.274     3.531    183.386        2.409
+    7  sum of rounds 1-6          2.276        4.954     0.213*   184.190        3.989
+    8  sum of rounds 1-7          0.133       10.151     2.305    182.056*       1.388
+    9  sum of rounds 1-8          0.003*       1.218*    0.881    184.416        1.377*
+   10  sum of rounds 1-9          0.004        3.437     2.550    183.377        1.377*
+```
+
+Rounds 1–6 in this example were run before the drift-sign fix, which is why the `angle` column
+doubles up to round 6 and `VDOPsurf_sd` grows with it. To record a choice:
+
+```bash
+./4_select_cfac.sh 9 "smallest corrections; round 10 agrees"
+```
+
+This writes the cfac tested in that round, in DORADE units (altitude terms in km), to
+`archive/selected/cfac.fore` and `archive/selected/cfac.aft`. It records the round, the reason,
+the date and the table in `archive/selected/selection.txt`, and adds one line per choice to
+`archive/selected/history.txt`.
+
+To adopt the latest sum instead, apply it in soloiv and run `./3_run_navcorr.sh` once more, so
+that it is tested as the next round.
+
+**Applying the final cfac.** Apply `archive/selected/cfac.fore` and `cfac.aft` to the rest of
+the flight in soloiv, the same way as in Step 4: put the cfac file in the directory where you
+start soloiv, set `CFAC_FILES` with the radar name (for example
+`CFAC_FILES="N43RF-TM > cfac.fore"`; soloiv compares the first 8 characters of the instrument
+name), and check that soloiv prints `Opening cfac file` before you edit.
+
+### Step 6: Save the results and start a new period
+
+```bash
+cp -R archive path/to/results/<case>    # no trailing slash on archive
+./start_over.sh
+./1_prepare_swp.sh configs/<new_case>.sh
+```
+
+`start_over.sh` deletes everything in `swp/`, `fore/`, `aft/`, `archive/`, `corrections/` and
+`cfradial/` of the tdr_navcorr directory, wherever you run it from. It first lists what it will
+delete, says how many rounds `archive/` holds and whether a final cfac has been selected, and
+deletes only if you type `yes`.
+
+## 6. Files and units
+
+| File | Content | Altitude terms | Give to soloiv? |
+|---|---|---|---|
+| `archive/cfac.foreN`, `cfac.aftN` | Corrections found in round N (`drift_corr` sign flipped) | m | No |
+| `archive/cfac.foreN_total_m`, `cfac.aftN_total_m` | Sum of rounds 1…N; written to the `*_correction` variables in round N+1 | m | No |
+| `fore/cfac.fore`, `aft/cfac.aft` | The latest sum, for soloiv | km | Yes |
+| `archive/selected/cfac.fore`, `cfac.aft` | Final cfac chosen with `4_select_cfac.sh`, with `selection.txt` and `history.txt` | km | Yes |
+| `archive/DATA_cns_runN`, `cns_eldo_caiN.log` | Input and log of round N | – | – |
+| `archive/correctionsN/` | Other output of round N (`CORNAV_E_*`, `SIS_E_*`, `SURF_E_*`, cfac as `cns_eldo_cai` wrote it, RadxConvert log) | – | – |
+| `archive/config.sh`, `RadxConvert_swp.log` | Config and conversion log of Step 1 | – | – |
+| `archive/versions.txt` | Commits of tdr_navcorr, soloiv and Airborne-Radar-QC and the RadxConvert path, at Step 1 and at each round | – | – |
+| `archive/cfac_convergence.png` | Plot of all rounds | – | – |
+
+> [!IMPORTANT]
+> Files whose names end in `_m` hold the altitude terms (`pressure_alt_corr`, `radar_alt_corr`)
+> in metres. The DORADE correction block that soloiv reads has them in km, so giving an `_m` file
+> to soloiv shifts the altitude correction by a factor of 1000. `range_delay_corr` is in metres
+> in both.
+
+The two antennas are named `N43RF-TM` (fore, tilt +20°) and `N43RF-TS` (aft, tilt −20°) on
+N43RF, and `N42RF-TM` and `N42RF-TS` on N42RF. `cns_eldo_cai` tells them apart from the sign of
+the tilt.
+
+## 7. Things to know
+
+### 7.1 The applied cfac is not stored in the sweep files
+
+soloiv applies `CFAC_FILES` when it computes `VR`, but writes the sweep files back with their own
+correction factors (zero here). So `3_run_navcorr.sh` writes the applied sum to the
+`*_correction` variables itself when it converts `swp/` to CfRadial, and `cns_eldo_cai` applies
+those to the aircraft attitude and position. This is right only if every sweep was re-edited with
+`fore/cfac.fore` and `aft/cfac.aft` from the previous round, which is why Step 3 checks it.
+
+### 7.2 Sign of the drift correction
+
+`cns_eldo_cai` solves for a heading error (`D_HEADING` in its log) and writes it as `drift_corr`.
+In `cns_eldo_cai` the heading error turns the beam with the aircraft velocity fixed. In soloiv,
+`drift_corr` turns the track (heading + drift) with the beam fixed. The same angle therefore
+changes the aircraft motion removed from `VR` by the same amount with the opposite sign.
+
+Written as is, the drift correction doubled every round (0.040, 0.075, 0.149, 0.295, 0.588 and
+1.171° in the first test). `3_run_navcorr.sh` therefore flips the sign of `drift_corr` when it
+saves a round. `corrections/` and `archive/correctionsN/` keep the values as `cns_eldo_cai` wrote
+them. Pitch, rotation and tilt corrections have the same sign in both programs.
+
+### 7.3 Why CfRadial1, and why the files live in fore/ and aft/
+
+soloiv (from `fix/issue-25-editor-bugs`) writes an edit back to the same CfRadial1 file and keeps
+the georeference (AGL altitude, winds) and the correction variables. CfRadial1 is also what
+`readnetcdf_DBZ_VR` reads and RadxConvert writes by default. soloiv saves through a temporary
+file and a rename, which would replace a symbolic link, so the sweep files live in `fore/` and
+`aft/` and `swp/` only links to them.
+
+### 7.4 Version record
+
+Each run of `1_prepare_swp.sh` and `3_run_navcorr.sh` appends to `archive/versions.txt` the
+commit and branch of tdr_navcorr, soloiv and Airborne-Radar-QC (marked "uncommitted changes" if a
+checkout has any) and the path of RadxConvert. A checkout with uncommitted changes cannot be
+rebuilt exactly, so commit the tools before a run whose results you will publish.
+
+## 8. Default settings (DATA_cns_run)
+
+`1_prepare_swp.sh` writes `DATA_cns_run` from `params/DATA_cns_template` and fills in lines 3–6.
+The rest follows the navigation correction guide. Edit `DATA_cns_run` after Step 1 if a period
+needs something different; the file used in each round is saved as `archive/DATA_cns_runN`.
+
+| Line | Setting | Default | Notes |
+|---|---|---|---|
+| 3–6 | Number of files, date, time window, origin | Filled in by Step 1 | Line 3 is updated each round. Rays outside the time window are not used. |
+| 7 | Gates to dismiss | 1–5 | The first gates near the aircraft are noisy. |
+| 8 | Range used | 0–40 km | |
+| 9 | Aircraft altitude | 1 (`altitude`) | 2 uses `altitude_agl`. |
+| 10 | Surface reflectivity range | +5 dBZ (at 10 km) to 60 dBZ | |
+| 11 | VDOP | 2 | `VR` is already ground-relative (Step 2). |
+| 13 | Weights: surface height, surface Doppler, in-situ wind | 1, 1, 0 | See [Section 10](#10-known-issues-and-open-questions) for legs over the ocean. |
+| 15–20 | Errors solved for | Tilt and rotation (fore, aft), pitch, heading, range delay (fore, aft), aircraft altitude | Not solved: horizontal position (dX, dY) and ground speed (dVH), whose error is taken as zero. |
+| 24–29 | Initial guesses | All 0 | |
+| 31 | Surface | Constant 0 km, no terrain map | Suits flights over the ocean. |
+
+Built into `cns_eldo_cai`, not set in `DATA_cns_run`: only gates with `NCP` ≥ 0.25 and `SW` ≤
+5 m/s are used. The TDR data have no `NCP` field, but `readnetcdf_DBZ_VR` needs one, so Step 2
+fills it from `SQI`.
+
+## 9. Troubleshooting
+
+| Message | Cause and fix |
+|---|---|
+| `Error: K field(s) missing in the sweep files:` | Step 2 has not been done on the files listed. Run it on all sweeps of both antennas. |
+| `Error: readnetcdf_DBZ_VR wrote K of M text files` | See `cfradial/readnetcdf.log`; the program stops at the first missing variable. `No variable named eastward_wind found` means an older soloiv dropped the winds: rebuild soloiv. |
+| `Error: K of M sweep files in fore/ (aft/) not changed since round N:` | The cfac of the previous round was not applied to all sweeps of that antenna. Apply it with `./2_prepare_step2.sh fore` (or `aft`), or use `--force`. |
+| `Error: swp/ is not empty.` (Step 1) | A period is already set up. Save `archive/` and run `./start_over.sh`. |
+| `Error: cannot get one radar name from the sweep file names` | `fore/` or `aft/` holds files of more than one radar, or names not in the form `cfrad.<start>_to_<end>_<radar>_<scan>.nc`. |
+| `Error: no raw files between …` | Check `RAW_DIRS` and the window (UTC). Files are selected by the time in the Sigmet file name. |
+| `Error: cns_eldo_cai failed` | See `corrections/cns_eldo_cai.log`. Check the date, time window and origin in `DATA_cns_run`. |
+| soloiv: `Unable to open cfac.fore` | `CFAC_FILES` names a file that is not there. Start soloiv from the shell that `2_prepare_step2.sh` opens. |
+| soloiv does not print `Opening cfac file` (round 2 on) | The radar name in `CFAC_FILES` does not match the files, so no cfac was applied. Quit soloiv and check the name. |
+| `Warning: no python with matplotlib found` | Set `PYTHON=/path/to/python`. The round itself was saved. |
+
+## 10. Known issues and open questions
+
+### Known issues
+
+- **radarqc cannot replace soloiv yet.** Airborne-Radar-QC's Ruby interface (`radarqc`) has
+  `setNavigationCorrections` and `removeAircraftMotion`, but its DORADE reader fails on
+  Radx-written DORADE ("Seek Error").
+- **File selection relies on the Sigmet file name.** RadxConvert's archive mode cannot select
+  these files by time.
+- **Older soloiv** saves an edit as a new file, does not apply `CFAC_FILES` and drops the winds.
+  Use `fix/issue-25-editor-bugs` or later.
+
+### Open questions (under investigation)
+
+- **Legs over the ocean.** The default settings assume that the surface Doppler velocity is zero,
+  but the sea surface moves, especially in a hurricane. Cai et al. (2018) recommend dropping that
+  condition over the ocean and using the surface height together with the in-situ wind instead
+  (weights 1, 0, 1). Before switching, look at the in-situ comparison in `cns_eldo_caiN.log`: in
+  rounds 9–10 of the test period, some aft sweeps showed mean differences of about −14 to
+  −17 m/s, which should be understood first.
+- **When to stop.** There is no fixed threshold for "close to zero". Record your reason with
+  `4_select_cfac.sh` so that choices can be compared across periods.
+- **Large first-round corrections.** In the test period the range delay (about −244 m fore,
+  −197 m aft) and the aircraft altitude (about −143 m) took almost all of their final value in
+  round 1. Whether the `altitude` variable is pressure or GPS altitude matters for these terms;
+  comparing `altitude` with `altitude_agl` over the ocean would tell.
+
+## 11. References
+
+- Airborne-Radar-QC (navigation code and Solo scripts): <https://github.com/mmbell/Airborne-Radar-QC>
+- Navigation correction guide (navcorr_guide_doc.docx):
+  <https://github.com/NCAR/lrose-HawkEdit/blob/main/navcorr_guide_doc.docx>
+
+Bell, M. M., W.-C. Lee, C. A. Wolff, and H. Cai, 2013: A Solo-based automated quality control
+algorithm for airborne tail Doppler radar data. *J. Appl. Meteor. Climatol.*, **52**, 2509–2528,
+<https://doi.org/10.1175/JAMC-D-12-0283.1>.
+
+Cai, H., W.-C. Lee, M. M. Bell, C. A. Wolff, X. Tang, and F. Roux, 2018: A generalized navigation
+correction method for airborne Doppler radar data. *J. Atmos. Oceanic Technol.*, **35**,
+1999–2017, <https://doi.org/10.1175/JTECH-D-18-0028.1>.
+
+Georgis, J.-F., F. Roux, and P. H. Hildebrand, 2000: Observation of precipitating systems over
+complex orography with meteorological Doppler radars: A feasibility study. *Meteor. Atmos.
+Phys.*, **72**, 185–202.
+
+Lee, W.-C., P. Dodge, F. D. Marks Jr., and P. H. Hildebrand, 1994: Mapping of airborne Doppler
+radar data. *J. Atmos. Oceanic Technol.*, **11**, 572–578.
+
+Testud, J., P. H. Hildebrand, and W.-C. Lee, 1995: A procedure to correct airborne Doppler radar
+data for navigation errors using the echo returned from the earth's surface. *J. Atmos. Oceanic
+Technol.*, **12**, 800–820.
