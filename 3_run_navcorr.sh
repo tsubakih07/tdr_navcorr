@@ -188,6 +188,34 @@ paste "archive/cfac.fore$N" "archive/cfac.aft$N" | awk -F'\t' '{printf "  fore: 
 echo ""
 echo "Cumulative cfac: archive/cfac.fore${N}_total, archive/cfac.aft${N}_total (m);"
 echo "  for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft."
+
+# ------------------------------------------------------------
+# 5. Plot the corrections of all rounds (convergence check)
+# ------------------------------------------------------------
+# Needs a python with matplotlib: $PYTHON if set, else the first of
+# python3 / python / the noaa_tdr conda env that can import it.
+# A failure here only warns: the round itself is already saved.
+plot_png="archive/cfac_convergence.png"
+plot_py=""
+for p in "${PYTHON:-}" python3 python "${HOME}/miniconda3/envs/noaa_tdr/bin/python"; do
+    if [[ -n "$p" ]] && command -v "$p" > /dev/null 2>&1 \
+        && "$p" -c "import matplotlib" > /dev/null 2>&1; then
+        plot_py="$p"; break
+    fi
+done
+echo ""
+if [[ -z "$plot_py" ]]; then
+    echo "Warning: no python with matplotlib found (set PYTHON=...); skipped the plot."
+elif MPLBACKEND=Agg "$plot_py" plot_cfac.py archive "$plot_png" > /dev/null; then
+    echo "Convergence plot: $plot_png"
+    if command -v open > /dev/null 2>&1; then
+        open "$plot_png"
+    elif command -v xdg-open > /dev/null 2>&1; then
+        xdg-open "$plot_png" > /dev/null 2>&1 &
+    fi
+else
+    echo "Warning: plot_cfac.py failed; skipped the plot."
+fi
 echo "------------------------------------------------------------"
 echo "Next: in soloiv, on all sweeps of each radar"
 echo "  fore: ./2_prepare_step2.sh fore   (start soloiv from the new shell)"

@@ -32,6 +32,10 @@ hurricane flights, outbound or inbound legs are usually good.
 
 - **RadxConvert** (LROSE) on `PATH`.
 - **ncdump** (netCDF) on `PATH`.
+- **Python with matplotlib**, for the convergence plot (`plot_cfac.py`).
+  `3_run_navcorr.sh` uses `$PYTHON` if set, else the first of `python3`, `python`
+  and `~/miniconda3/envs/noaa_tdr/bin/python` that imports matplotlib; without one
+  it skips the plot.
 - **soloiv**, branch `fix/issue-25-editor-bugs` or later, to edit the CfRadial sweep
   files (see [Known issues](#known-issues)).
 
@@ -43,6 +47,7 @@ tdr_navcorr/
 ├── 1_prepare_swp.sh           # step 1: set up one period
 ├── 2_prepare_step2.sh         # step 2/4: shell in fore/ or aft/ for solo
 ├── 3_run_navcorr.sh           # step 3: one round of navigation correction
+├── plot_cfac.py             # plot the cfac of all rounds (run by step 3)
 ├── start_over.sh              # clean directories
 ├── configs/                 # one config per period (time window, origin)
 │   └── 20241008I1_example.sh
@@ -179,7 +184,13 @@ This script:
 5. saves the round in `archive/`, sums all rounds so far into
    `archive/cfac.foreN_total` and `archive/cfac.aftN_total`, and writes the same sums
    for soloiv, with the altitude terms in km, to `fore/cfac.fore` and `aft/cfac.aft`
-   (see [Units of the altitude corrections](#units-of-the-altitude-corrections)).
+   (see [Units of the altitude corrections](#units-of-the-altitude-corrections)),
+6. runs `plot_cfac.py` to plot the corrections of every round so far
+   (`archive/cfac.foreN`, top; `archive/cfac.aftN`, bottom) to
+   `archive/cfac_convergence.png` and opens it, to check that they converge to zero.
+
+  Example plot:
+   ![alt text](image.png)
 
 It prints the corrections of this round for fore and aft.
 Below is an example of an output of `3_run_navcorr.sh`:
