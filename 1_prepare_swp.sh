@@ -23,7 +23,8 @@ set -euo pipefail
 # are in fore/ and aft/, where soloiv edits them, and swp/ only links to
 # them.
 #
-# Next: initial correction in soloiv, then ./3_run_navcorr.sh
+# Next: initial correction in soloiv (./2_prepare_step2.sh fore, then
+# aft), then ./3_run_navcorr.sh
 # ============================================================
 
 if [[ $# -ne 1 ]]; then
@@ -144,7 +145,9 @@ cat <<EOF
 Step 1: Completed.
     Check the sweep files in fore/ and aft/ for the period
 
-Step 2: initial navigation correction in soloiv, on all sweeps in fore/ and aft/:
+Step 2: initial navigation correction in soloiv, on all sweeps in fore/ and aft/.
+    Run ./2_prepare_step2.sh fore (then aft), start soloiv from the new
+    shell, and run:
     copy VEL to VG
     remove-aircraft-motion in VG
     copy VG to VR

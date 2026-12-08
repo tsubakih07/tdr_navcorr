@@ -41,7 +41,7 @@ hurricane flights, outbound or inbound legs are usually good.
 tdr_navcorr/
 ├── README.md
 ├── 1_prepare_swp.sh           # step 1: set up one period
-├── 2_print_step2.sh           # step 2: run commands on solo
+├── 2_prepare_step2.sh         # step 2/4: shell in fore/ or aft/ for solo
 ├── 3_run_navcorr.sh           # step 3: one round of navigation correction
 ├── start_over.sh              # clean directories
 ├── configs/                 # one config per period (time window, origin)
@@ -94,7 +94,7 @@ cd ~/git/tdr_navcorr
 cp configs/20241008I1_example.sh configs/<case>.sh
 ```
 
-```bash
+```bash:configs/20241008I1_example.sh
 CASE="20241008I1_leg1"
 RAW_DIRS=(                                   # Sigmet RAW files
     "${BASE_DIR}/data/raw/TDR/Milton/20241008I1/TM"
@@ -130,8 +130,17 @@ different.
 
 ### 2. Initial correction in solo
 
-Open the sweeps in solo and run these commands on all sweeps ("First Sweep" to
-"Last Sweep"), for both `fore/` and `aft/`:
+Do this for both `fore/` and `aft/`. Set up the shell with:
+
+```bash
+./2_prepare_step2.sh fore   # cd fore; export CFAC_FILES="N43RF-TM > cfac.fore"
+./2_prepare_step2.sh aft    # cd aft;  export CFAC_FILES="N43RF-TS > cfac.aft"
+```
+
+A script cannot change the directory or the environment of the shell that runs it,
+so `2_prepare_step2.sh` opens a new shell in `fore/` or `aft/` with `CFAC_FILES`
+exported, and prints the commands below. Start solo from that shell, open the
+sweeps, and run these commands on all sweeps ("First Sweep" to "Last Sweep"):
 
 ```text
 copy VEL to VG
@@ -141,11 +150,14 @@ copy WIDTH to SW
 copy SQI to NCP
 ```
 
+When you are done, type `exit`. `CFAC_FILES` goes away with that shell, and you are
+back in the directory you started from. Then do the same for the other radar.
+
+In round 1, `fore/cfac.fore` and `aft/cfac.aft` do not exist yet (`3_run_navcorr.sh`
+writes them), so the script prints a warning; carry on.
+
 `VR` must be ground-relative (aircraft motion removed). The navigation code reads
 the fields `DBZ`, `VR`, `SW` and `NCP`.
-
-Optional:
-To check step 2, run `2_print_step2.sh` so that it will print the processes on terminal.
 
 ### 3. Run one round of navigation correction
 
@@ -199,9 +211,8 @@ Apply the cumulative cfac files in solo, then re-run the step 2 commands that
 rebuild `VR`. For the fore sweeps:
 
 ```bash
-cd fore
-export CFAC_FILES="N43RF-TM > cfac.fore"
-# start solo; it should print "Opening cfac file: cfac.fore"
+./2_prepare_step2.sh fore
+# start solo from the new shell; it should print "Opening cfac file: cfac.fore"
 ```
 
 ```text
@@ -210,9 +221,16 @@ remove-aircraft-motion in VG
 copy VG to VR
 ```
 
-Then do the same in `aft/` with `export CFAC_FILES="N43RF-TS > cfac.aft"`. When you
-are done, run `unset CFAC_FILES`; otherwise solo looks for the cfac file wherever it
-is started.
+Type `exit`, then do the same for the aft sweeps:
+
+```bash
+./2_prepare_step2.sh aft
+# start solo from the new shell; it should print "Opening cfac file: cfac.aft"
+```
+
+The script exports the right cfac file for each directory (`cfac.fore` in `fore/`,
+`cfac.aft` in `aft/`). Type `exit` when you are done, so that `CFAC_FILES` is not
+left set: otherwise solo looks for the cfac file wherever it is started.
 
 ### Go back to step 3.
 The corrections should get smaller each round. **Stop when they

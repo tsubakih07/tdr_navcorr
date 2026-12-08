@@ -23,9 +23,9 @@ set -euo pipefail
 #                                       to export to soloiv)
 #
 # Then in soloiv, for each of fore/ and aft/:
-#   cd fore; export CFAC_FILES="N43RF-TM > $PWD/cfac.fore"
-#   cd aft;  export CFAC_FILES="N43RF-TS > $PWD/cfac.aft"
-#   copy VEL to VG / remove-aircraft-motion in VG / copy VG to VR
+#   ./2_prepare_step2.sh fore   (or aft), start soloiv from the new shell,
+#   copy VEL to VG / remove-aircraft-motion in VG / copy VG to VR,
+#   then type `exit`
 # and run this script again until the values are close to zero.
 # ============================================================
 
@@ -110,8 +110,7 @@ header="$(ncdump -h "$first_nc")"
 for v in DBZ VR SW NCP; do
     if ! grep -qE "^\s+short ${v}\(" <<< "$header"; then
         echo "Error: field $v not in the sweep files."
-        echo "Do the solo step first (copy VEL to VG, remove-aircraft-motion in VG,"
-        echo "copy VG to VR, copy WIDTH to SW, copy SQI to NCP)."
+        echo "Do the solo step first: ./2_prepare_step2.sh fore (then aft)."
         exit 1
     fi
 done
@@ -191,8 +190,8 @@ echo "Cumulative cfac: archive/cfac.fore${N}_total, archive/cfac.aft${N}_total (
 echo "  for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft."
 echo "------------------------------------------------------------"
 echo "Next: in soloiv, on all sweeps of each radar"
-echo "  fore: cd fore; export CFAC_FILES=\"N43RF-TM > $NAV_DIR/fore/cfac.fore\""
-echo "  aft:  cd aft;  export CFAC_FILES=\"N43RF-TS > $NAV_DIR/aft/cfac.aft\""
-echo "  copy VEL to VG / remove-aircraft-motion in VG / copy VG to VR"
+echo "  fore: ./2_prepare_step2.sh fore   (start soloiv from the new shell)"
+echo "  aft:  ./2_prepare_step2.sh aft"
+echo "  copy VEL to VG / remove-aircraft-motion in VG / copy VG to VR, then exit"
 echo "then ./3_run_navcorr.sh again until the values are close to zero."
 echo "------------------------------------------------------------"
