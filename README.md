@@ -181,39 +181,42 @@ This script:
 3. updates the number of files (line 3) in `DATA_cns_run`,
 4. runs `cns_eldo_cai DATA_cns_run`, which writes `corrections/cfac.fore` and
    `corrections/cfac.aft`,
-5. saves the round in `archive/`, sums all rounds so far into
+5. saves the round in `archive/`, with the sign of `drift_corr` flipped for soloiv
+   (see [Sign of the drift correction](#sign-of-the-drift-correction)), sums all rounds so far into
    `archive/cfac.foreN_total` and `archive/cfac.aftN_total`, and writes the same sums
    for soloiv, with the altitude terms in km, to `fore/cfac.fore` and `aft/cfac.aft`
    (see [Units of the altitude corrections](#units-of-the-altitude-corrections)),
 6. runs `plot_cfac.py` to plot the corrections of every round so far
    (`archive/cfac.foreN`, top; `archive/cfac.aftN`, bottom) to
    `archive/cfac_convergence.png` and opens it, to check that they converge to zero.
+   Below them, one panel per parameter shows the cumulative cfac after each round
+   (`archive/cfac.*N_total`, fore and aft together), to check that the sums settle.
 
   Example plot:
-   ![alt text](image.png)
+  ![alt text](image-1.png)
 
-It prints the corrections of this round for fore and aft.
+It also prints the corrections of this round for fore and aft.
 Below is an example of an output of `3_run_navcorr.sh`:
 
 ```text
-Round 5 corrections (archive/cfac.*5):
+Round 10 corrections (archive/cfac.*10):
   fore: azimuth_corr           =   0.000 aft: azimuth_corr           =   0.000
   fore: elevation_corr         =   0.000 aft: elevation_corr         =   0.000
-  fore: range_delay_corr       =   4.071 aft: range_delay_corr       = -10.383
+  fore: range_delay_corr       =   3.437 aft: range_delay_corr       =   3.436
   fore: longitude_corr         =   0.000 aft: longitude_corr         =   0.000
   fore: latitude_corr          =   0.000 aft: latitude_corr          =   0.000
-  fore: pressure_alt_corr      =   3.364 aft: pressure_alt_corr      =   3.364
+  fore: pressure_alt_corr      =   2.550 aft: pressure_alt_corr      =   2.550
   fore: radar_alt_corr         =   0.000 aft: radar_alt_corr         =   0.000
   fore: ew_gndspd_corr         =   0.000 aft: ew_gndspd_corr         =   0.000
   fore: ns_gndspd_corr         =   0.000 aft: ns_gndspd_corr         =   0.000
   fore: vert_vel_corr          =   0.000 aft: vert_vel_corr          =   0.000
   fore: heading_corr           =   0.000 aft: heading_corr           =   0.000
   fore: roll_corr              =   0.000 aft: roll_corr              =   0.000
-  fore: pitch_corr             =  -0.019 aft: pitch_corr             =  -0.019
-  fore: drift_corr             =   0.197 aft: drift_corr             =   0.197
-  fore: rot_angle_corr         =  -0.008 aft: rot_angle_corr         =   0.007
-  fore: tilt_corr              =   0.020 aft: tilt_corr              =   0.345
-
+  fore: pitch_corr             =  -0.004 aft: pitch_corr             =  -0.004
+  fore: drift_corr             =   0.000 aft: drift_corr             =   0.000
+  fore: rot_angle_corr         =  -0.001 aft: rot_angle_corr         =  -0.004
+  fore: tilt_corr              =   0.003 aft: tilt_corr              =   0.003
+  
 Cumulative cfac: archive/cfac.fore5_total, archive/cfac.aft5_total (m);
   for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft.
 ```
@@ -249,25 +252,6 @@ left set: otherwise solo looks for the cfac file wherever it is started.
 The corrections should get smaller each round. **Stop when they
 are close to zero.** 
 
-```text
-Round 6 corrections (archive/cfac.*6):
-  fore: azimuth_corr           =   0.000 aft: azimuth_corr           =   0.000
-  fore: elevation_corr         =   0.000 aft: elevation_corr         =   0.000
-  fore: range_delay_corr       =   6.274 aft: range_delay_corr       =   3.078
-  fore: longitude_corr         =   0.000 aft: longitude_corr         =   0.000
-  fore: latitude_corr          =   0.000 aft: latitude_corr          =   0.000
-  fore: pressure_alt_corr      =   3.531 aft: pressure_alt_corr      =   3.531
-  fore: radar_alt_corr         =   0.000 aft: radar_alt_corr         =   0.000
-  fore: ew_gndspd_corr         =   0.000 aft: ew_gndspd_corr         =   0.000
-  fore: ns_gndspd_corr         =   0.000 aft: ns_gndspd_corr         =   0.000
-  fore: vert_vel_corr          =   0.000 aft: vert_vel_corr          =   0.000
-  fore: heading_corr           =   0.000 aft: heading_corr           =   0.000
-  fore: roll_corr              =   0.000 aft: roll_corr              =   0.000
-  fore: pitch_corr             =   0.025 aft: pitch_corr             =   0.025
-  fore: drift_corr             =   1.171 aft: drift_corr             =   1.171
-  fore: rot_angle_corr         =  -0.001 aft: rot_angle_corr         =  -0.004
-  fore: tilt_corr              =  -0.012 aft: tilt_corr              =  -0.015
-```
 
 The final cfac files to apply to the rest of the flight are `fore/cfac.fore` and
 `aft/cfac.aft`, which follow the DORADE cfac units. The same sums in the units of
@@ -282,7 +266,7 @@ apply in the next round is the sum of the residuals of all rounds so far.
 
 | File | Content |
 |---|---|
-| `archive/cfac.foreN`, `archive/cfac.aftN` | residual from round N (as written by `cns_eldo_cai`) |
+| `archive/cfac.foreN`, `archive/cfac.aftN` | residual from round N (as written by `cns_eldo_cai`, except `drift_corr`, whose sign is flipped) |
 | `archive/cfac.foreN_total`, `archive/cfac.aftN_total` | sum of rounds 1…N, in `cns_eldo_cai` units (altitude terms in m); written to the `*_correction` variables in round N+1 |
 | `fore/cfac.fore`, `aft/cfac.aft` | the latest `_total` with the altitude terms in km; export these to soloiv |
 | `archive/DATA_cns_runN`, `archive/cns_eldo_caiN.log` | input and log of round N |
@@ -308,6 +292,26 @@ by 1000 for `fore/cfac.fore` and `aft/cfac.aft`.
 The m values are also what step 1 needs: RadxConvert copies a cfac value to the
 `*_correction` variable without converting it, and labels it in meters (although
 Radx treats it as km internally), and `readnetcdf_DBZ_VR` reads it as meters.
+
+### Sign of the drift correction
+
+`cns_eldo_cai` solves for a heading error (`D_HEADING` in its log) and writes it as
+`drift_corr`. The two programs turn different things with it:
+
+- In `cns_eldo_cai`, the heading error turns the beam, and the aircraft velocity
+  (`ew_velocity`, `ns_velocity`) stays fixed.
+- In soloiv, `drift_corr` turns the track (heading + drift), and the beam stays
+  fixed. remove-aircraft-motion takes the aircraft velocity on the beam from the
+  tilt relative to the track (`dd_ac_vel`).
+
+So the same angle changes the aircraft motion removed from `VR` by the same amount,
+with the opposite sign. With `VDOP = 2` (`VG` copied to `VR`), each round of
+`cns_eldo_cai` then sees the drift applied in soloiv as a heading error of the same
+sign. Written as is, the drift correction doubled every round
+(0.040, 0.075, 0.149, 0.295, 0.588, 1.171 deg in the first period).
+`3_run_navcorr.sh` therefore flips the sign of `drift_corr` when it copies a round
+to `archive/`. `corrections/cfac.*` keep the values as `cns_eldo_cai` wrote them.
+Pitch, rotation and tilt corrections have the same sign in both programs.
 
 ## Starting a new period
 

@@ -10,5 +10,5 @@ cfradial/
 corrections/
 DATA_cns_run
 .DS_Store
-.nc
+*.nc
 

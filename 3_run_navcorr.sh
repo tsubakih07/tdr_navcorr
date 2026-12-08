@@ -17,7 +17,8 @@ set -euo pipefail
 #      written to the *_correction variables
 #   2. readnetcdf_DBZ_VR -> cfradial/N.txt
 #   3. cns_eldo_cai DATA_cns_run -> corrections/cfac.aft, cfac.fore
-#   4. archive/cfac.aftN, cfac.foreN   (this round's values)
+#   4. archive/cfac.aftN, cfac.foreN   (this round's values, drift_corr
+#                                       sign flipped for soloiv)
 #      archive/cfac.*N_total           (sum of all rounds so far, m)
 #      aft/cfac.aft, fore/cfac.fore    (same sum, altitude terms in km,
 #                                       to export to soloiv)
@@ -146,8 +147,25 @@ echo "Running cns_eldo_cai..."
 # ------------------------------------------------------------
 # 4. Archive this round and update the cumulative cfac files
 # ------------------------------------------------------------
-cp corrections/cfac.aft  "archive/cfac.aft$N"
-cp corrections/cfac.fore "archive/cfac.fore$N"
+# cns_eldo_cai solves for a heading error (D_HEADING in its log) and
+# writes it as drift_corr. In cns_eldo_cai this error turns the beam with
+# the aircraft velocity fixed; in soloiv, drift_corr turns the track
+# (heading + drift) with the beam fixed, so it changes the aircraft
+# motion removed from VR by the same amount with the opposite sign.
+# Written as is, the drift correction doubles every round. Flip its sign
+# for soloiv. corrections/ keeps the values as cns_eldo_cai wrote them.
+to_soloiv_drift() {  # to_soloiv_drift <cns_eldo_cai cfac> <output>
+    awk -F'=' '
+        { name = $1; gsub(/[ \t]/, "", name) }
+        name == "drift_corr" {
+            v = -$2; if (v == 0) v = 0   # no "-0.000"
+            printf "%s=%8.3f\n", $1, v; next
+        }
+        { print }
+    ' "$1" > "$2.tmp" && mv "$2.tmp" "$2"
+}
+to_soloiv_drift corrections/cfac.aft  "archive/cfac.aft$N"
+to_soloiv_drift corrections/cfac.fore "archive/cfac.fore$N"
 cp corrections/cns_eldo_cai.log "archive/cns_eldo_cai$N.log"
 cp DATA_cns_run "archive/DATA_cns_run$N"
 

@@ -1,10 +1,13 @@
 """Plot the per-round cfac corrections (archive/cfac.foreN, archive/cfac.aftN)
-to check whether they converge toward zero.
+to check whether they converge toward zero, and the cumulative cfac
+(archive/cfac.foreN_total, archive/cfac.aftN_total).
 
-Top panel: fore, bottom panel: aft. x = round, y = correction of that round
-(symlog scale, so both the large round-1 values and the small later values
-are visible). Parameters that are 0 in every round of both radars are drawn
-as one gray line.
+Upper part: correction of each round, fore (top) and aft (bottom).
+x = round, y = correction of that round (symlog scale, so both the large
+round-1 values and the small later values are visible). Parameters that
+are 0 in every round of both radars are drawn as one gray line.
+Lower part: cumulative cfac after each round, one panel per parameter that
+is not always 0 (linear scale in its own unit), fore and aft together.
 
 Usage:
     python plot_cfac.py [archive_dir] [output.png]
@@ -46,15 +49,15 @@ def read_cfac(path):
     return vals
 
 
-def load(radar):
-    files = [p for p in ARCHIVE.glob(f"cfac.{radar}*")
-             if re.fullmatch(rf"cfac\.{radar}\d+", p.name)]
-    files.sort(key=lambda p: int(p.name[len(f"cfac.{radar}"):]))
-    rounds = [int(p.name[len(f"cfac.{radar}"):]) for p in files]
-    return rounds, [read_cfac(p) for p in files]
+def load(radar, suffix=""):
+    pat = re.compile(rf"cfac\.{radar}(\d+){suffix}")
+    found = sorted((int(m.group(1)), p) for p in ARCHIVE.glob(f"cfac.{radar}*")
+                   if (m := pat.fullmatch(p.name)))
+    return [n for n, _ in found], [read_cfac(p) for _, p in found]
 
 
 data = {r: load(r) for r in ("fore", "aft")}
+totals = {r: load(r, "_total") for r in ("fore", "aft")}
 params = list(data["fore"][1][0].keys())  # 16 parameters, file order
 
 nonzero = [p for p in params
@@ -63,8 +66,11 @@ zero = [p for p in params if p not in nonzero]
 color_of = {p: COLORS[i % len(COLORS)] for i, p in enumerate(nonzero)}
 
 plt.rcParams["font.size"] = 12
-fig, axes = plt.subplots(2, 1, figsize=(10, 7), sharex=True, sharey=True,
-                         layout="constrained")
+ncol_tot = 3
+nrow_tot = -(-len(nonzero) // ncol_tot)
+fig = plt.figure(figsize=(10, 7 + 2.4 * nrow_tot), layout="constrained")
+sub_round, sub_total = fig.subfigures(2, 1, height_ratios=(7, 2.4 * nrow_tot))
+axes = sub_round.subplots(2, 1, sharex=True, sharey=True)
 for ax, radar in zip(axes, ("fore", "aft")):
     rounds, vals = data[radar]
     ax.axhspan(-LINTHRESH, LINTHRESH, color="#e8e8e8", zorder=0)
@@ -90,7 +96,7 @@ axes[-1].set_xlabel("Round")
 axes[-1].set_xticks(data["fore"][0])
 axes[-1].set_xlim(min(data["fore"][0]) - 0.3, max(data["fore"][0]) + 0.9)
 
-fig.supylabel("correction of the round (symlog)", fontsize=12)
+sub_round.supylabel("correction of the round (symlog)", fontsize=12)
 
 # legend beside the top panel; names of the always-0 parameters beside the
 # bottom panel (as a legend, so the layout makes room for them)
@@ -103,9 +109,45 @@ if zero:
                    loc="upper left", bbox_to_anchor=(1.02, 1), ncol=2,
                    handlelength=0, handletextpad=0, columnspacing=1.0,
                    frameon=False, fontsize=9, labelcolor="#666666")
-fig.suptitle("cfac corrections per round: converging to 0?\n"
-             f"(gray band = |value| < {LINTHRESH}, linear inside)",
-             fontsize=14)
+sub_round.suptitle("cfac corrections per round: converging to 0?\n"
+                   f"(gray band = |value| < {LINTHRESH}, linear inside)",
+                   fontsize=14)
+
+# cumulative cfac: one small panel per parameter, fore solid / aft dashed
+tax = sub_total.subplots(nrow_tot, ncol_tot, sharex=True, squeeze=False).ravel()
+STYLE = {"fore": dict(ls="-", marker="o", mfc=None),
+         "aft": dict(ls="--", marker="s", mfc="white")}
+for ax, p in zip(tax, nonzero):
+    last = []
+    # one line when fore and aft are the same in every round
+    same = [v[p] for v in totals["fore"][1]] == [v[p] for v in totals["aft"][1]]
+    for radar in (("fore",) if same else ("fore", "aft")):
+        rounds, vals = totals[radar]
+        st = STYLE[radar]
+        ax.plot(rounds, [v[p] for v in vals], color=color_of[p], lw=1.8,
+                ls=st["ls"], marker=st["marker"], ms=5, mew=1.5,
+                mfc=st["mfc"] or color_of[p], mec=color_of[p])
+        last.append(f"{'fore = aft' if same else radar} {vals[-1][p]:+.3f}")
+    ax.set_title(f"{p.removesuffix('_corr')} [{UNITS.get(p, 'deg')}]\n"
+                 f"round {rounds[-1]}: " + ", ".join(last),
+                 loc="left", fontsize=9, color="#191919")
+    ax.tick_params(labelsize=9)
+    ax.yaxis.get_major_formatter().set_useOffset(False)
+    ax.grid(True, axis="y", color="#dddddd", lw=0.6)
+    for s in ("top", "right"):
+        ax.spines[s].set_visible(False)
+for ax in tax[len(nonzero):]:
+    ax.set_visible(False)
+for ax in tax[-ncol_tot:]:
+    ax.set_xlabel("Round", fontsize=10)
+    ax.set_xticks(totals["fore"][0])
+sub_total.suptitle("cumulative cfac after each round (archive/cfac.*N_total)",
+                   fontsize=14)
+sub_total.legend([Line2D([], [], color="#666666", ls="-", marker="o", ms=5),
+                  Line2D([], [], color="#666666", ls="--", marker="s", ms=5,
+                         mfc="white")],
+                 ["fore", "aft"], loc="outside upper right", ncol=2,
+                 frameon=False, fontsize=9)
 
 # direct labels: last value of each series, nudged apart (in points) so
 # they do not overlap; the layout is fixed first so the positions are final
