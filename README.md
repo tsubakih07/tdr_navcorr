@@ -154,7 +154,9 @@ When you are done, type `exit`. `CFAC_FILES` goes away with that shell, and you 
 back in the directory you started from. Then do the same for the other radar.
 
 In round 1, `fore/cfac.fore` and `aft/cfac.aft` do not exist yet (`3_run_navcorr.sh`
-writes them), so the script prints a warning; carry on.
+writes them). soloiv stops with `Unable to open cfac.fore` if `CFAC_FILES` names a
+missing file, so the script leaves `CFAC_FILES` unset when the cfac file is not there
+(and unsets any value left in your shell).
 
 `VR` must be ground-relative (aircraft motion removed). The navigation code reads
 the fields `DBZ`, `VR`, `SW` and `NCP`.
@@ -240,23 +242,20 @@ are close to zero.**
 Round 6 corrections (archive/cfac.*6):
   fore: azimuth_corr           =   0.000 aft: azimuth_corr           =   0.000
   fore: elevation_corr         =   0.000 aft: elevation_corr         =   0.000
-  fore: range_delay_corr       =   5.422 aft: range_delay_corr       =  -9.491
+  fore: range_delay_corr       =   6.274 aft: range_delay_corr       =   3.078
   fore: longitude_corr         =   0.000 aft: longitude_corr         =   0.000
   fore: latitude_corr          =   0.000 aft: latitude_corr          =   0.000
-  fore: pressure_alt_corr      =   3.978 aft: pressure_alt_corr      =   3.978
+  fore: pressure_alt_corr      =   3.531 aft: pressure_alt_corr      =   3.531
   fore: radar_alt_corr         =   0.000 aft: radar_alt_corr         =   0.000
   fore: ew_gndspd_corr         =   0.000 aft: ew_gndspd_corr         =   0.000
   fore: ns_gndspd_corr         =   0.000 aft: ns_gndspd_corr         =   0.000
   fore: vert_vel_corr          =   0.000 aft: vert_vel_corr          =   0.000
   fore: heading_corr           =   0.000 aft: heading_corr           =   0.000
   fore: roll_corr              =   0.000 aft: roll_corr              =   0.000
-  fore: pitch_corr             =  -0.012 aft: pitch_corr             =  -0.012
-  fore: drift_corr             =   0.289 aft: drift_corr             =   0.289
-  fore: rot_angle_corr         =  -0.010 aft: rot_angle_corr         =   0.005
-  fore: tilt_corr              =   0.017 aft: tilt_corr              =   0.335
-
-Cumulative cfac: archive/cfac.fore6_total, archive/cfac.aft6_total (m);
-  for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft.
+  fore: pitch_corr             =   0.025 aft: pitch_corr             =   0.025
+  fore: drift_corr             =   1.171 aft: drift_corr             =   1.171
+  fore: rot_angle_corr         =  -0.001 aft: rot_angle_corr         =  -0.004
+  fore: tilt_corr              =  -0.012 aft: tilt_corr              =  -0.015
 ```
 
 The final cfac files to apply to the rest of the flight are `fore/cfac.fore` and

@@ -36,10 +36,18 @@ CFAC="cfac.$DIR"
 NAV_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$NAV_DIR/$DIR"
 
-export CFAC_FILES="$RADAR > $CFAC"
-
-if [[ ! -f "$CFAC" ]]; then
-    echo "Warning: $DIR/$CFAC not found (written by ./3_run_navcorr.sh)."
+# soloiv stops ("Unable to open cfac.fore") if CFAC_FILES names a file
+# that does not exist. In round 1 there is no cfac file yet
+# (./3_run_navcorr.sh writes it), so leave CFAC_FILES unset then; also
+# unset any value inherited from the calling shell.
+if [[ -f "$CFAC" ]]; then
+    export CFAC_FILES="$RADAR > $CFAC"
+    CFAC_MSG="CFAC_FILES=\"$CFAC_FILES\""
+    SOLO_MSG="it should print \"Opening cfac file: $CFAC\""
+else
+    unset CFAC_FILES
+    CFAC_MSG="CFAC_FILES not set ($DIR/$CFAC not found: round 1)"
+    SOLO_MSG="no cfac file is applied in round 1"
 fi
 
 cat <<EOF
@@ -48,9 +56,9 @@ Initial navigation correction in solo, on all sweeps in $DIR/
 (do this for both fore and aft):
 
     directory:  $PWD
-    CFAC_FILES="$CFAC_FILES"
+    $CFAC_MSG
 
-1. start solo from this shell; it should print "Opening cfac file: $CFAC"
+1. start solo from this shell; $SOLO_MSG
 2. open all sweeps in solo
 3. run these commands on all sweeps ("First Sweep" to "Last Sweep")
    (run first three commands after Round 1)
