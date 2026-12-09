@@ -3,58 +3,64 @@
 set -euo pipefail
 
 # ============================================================
-# Clear the working directories of the current period
-# (swp/ fore/ aft/ archive/ corrections/ cfradial/), after asking.
+# Delete one case directory, cases/<case>/ (its sweep files and all its
+# rounds), after asking. Other cases are not touched.
 #
 # Usage:
 #   cd tdr_navcorr
-#   cp -R archive path/to/results/<case>    # save the results first
-#   ./start_over.sh
+#   cp -R cases/<case>/archive path/to/results/<case>   # if you need it elsewhere
+#   ./start_over.sh <case>
+#   ./1_prepare_swp.sh configs/<case>.sh                # to set it up again
 #
-# Works from any directory: it only deletes inside the directory that
-# holds this script.
+# Works from any directory: it only deletes inside cases/ of the
+# directory that holds this script.
 # ============================================================
 
 NAV_DIR="$(cd "$(dirname "$0")" && pwd)"
-cd "$NAV_DIR"
+# shellcheck source=lib/common.sh
+source "$NAV_DIR/lib/common.sh"
 
-DIRS=(swp fore aft archive corrections cfradial)
-
-echo "This deletes everything in these directories of $NAV_DIR:"
-any=0
-for d in "${DIRS[@]}"; do
-    n=0
-    if [[ -d "$d" ]]; then n="$(find "$d" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"; fi
-    printf '  %-13s %s entries\n' "$d/" "$n"
-    if [[ $n -gt 0 ]]; then any=1; fi
-done
-if [[ $any -eq 0 ]]; then
-    echo "Nothing to delete."
-    exit 0
+if [[ $# -ne 1 ]]; then
+    echo "Usage: $0 <case>"
+    print_cases "$NAV_DIR"
+    exit 1
 fi
+resolve_case "$NAV_DIR" "$1" || exit 1
+warn_old_layout "$NAV_DIR"
+cd "$NAV_DIR"   # not inside the directory to delete
+
+echo "This deletes the case directory cases/$CASE/ of $NAV_DIR:"
+for d in swp fore aft archive corrections cfradial; do
+    n=0
+    if [[ -d "$CASE_DIR/$d" ]]; then
+        n="$(find "$CASE_DIR/$d" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+    fi
+    printf '  %-13s %s entries\n' "$d/" "$n"
+done
 
 rounds=0
-while [[ -f "archive/cfac.fore$((rounds + 1))" ]]; do rounds=$((rounds + 1)); done
+if [[ -d "$CASE_DIR/archive" ]]; then rounds="$(last_round "$CASE_DIR/archive")"; fi
 if [[ $rounds -gt 0 ]]; then
-    case_name="$(sed -nE 's/^CASE="?([^"]*)"?.*/\1/p' archive/config.sh 2> /dev/null | head -1)"
     echo ""
-    echo "archive/ holds $rounds round(s) of case '${case_name:-unknown}'."
-    if [[ ! -d archive/selected ]]; then
-        echo "No final cfac has been selected (./4_select_cfac.sh)."
+    echo "cases/$CASE/archive/ holds $rounds round(s)."
+    if [[ ! -d "$CASE_DIR/archive/selected" ]]; then
+        echo "No final cfac has been selected (./4_select_cfac.sh $CASE)."
     fi
     echo "Save it first if you need it, e.g.:"
-    echo "  cp -R archive path/to/results/${case_name:-<case>}"
+    echo "  cp -R cases/$CASE/archive path/to/results/$CASE"
 fi
 
 echo ""
-read -r -p "Delete them? Type 'yes' to continue: " answer || answer=""
+read -r -p "Delete cases/$CASE/? Type 'yes' to continue: " answer || answer=""
 if [[ "$answer" != "yes" ]]; then
     echo "Nothing deleted."
     exit 1
 fi
 
-for d in "${DIRS[@]}"; do
-    rm -rf "${NAV_DIR:?}/$d"
-    mkdir -p "$NAV_DIR/$d"
-done
-echo "Cleared. Next: ./1_prepare_swp.sh configs/<case>.sh"
+rm -rf "${CASE_DIR:?}"
+echo "Deleted cases/$CASE/."
+if [[ -f "$NAV_DIR/configs/$CASE.sh" ]]; then
+    echo "To set it up again: ./1_prepare_swp.sh configs/$CASE.sh"
+else
+    echo "To set it up again: ./1_prepare_swp.sh configs/<config of $CASE>.sh"
+fi

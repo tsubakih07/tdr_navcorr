@@ -10,8 +10,10 @@ are 0 in every round of both radars are drawn as one gray line.
 Lower part: cumulative cfac after each round, one panel per parameter that
 is not always 0 (linear scale in its own unit), fore and aft together.
 
+The title starts with the case name (CASE in archive_dir/config.sh).
+
 Usage:
-    python plot_cfac.py [archive_dir] [output.png]
+    python plot_cfac.py cases/<case>/archive [output.png]
 """
 import re
 import sys
@@ -20,8 +22,24 @@ from pathlib import Path
 import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 
-ARCHIVE = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / "archive"
+if len(sys.argv) < 2:
+    sys.exit(__doc__)
+ARCHIVE = Path(sys.argv[1])
 OUTPUT = Path(sys.argv[2]) if len(sys.argv) > 2 else ARCHIVE / "cfac_convergence.png"
+
+
+def case_name(archive):
+    """CASE of the config that 1_prepare_swp.sh saved, or "" if none."""
+    config = archive / "config.sh"
+    if config.is_file():
+        for line in config.read_text().splitlines():
+            m = re.match(r'\s*CASE="?([^"\s]+)"?', line)
+            if m:
+                return m.group(1)
+    return ""
+
+
+CASE = case_name(ARCHIVE)
 
 UNITS = {
     "range_delay_corr": "m",
@@ -110,7 +128,8 @@ if zero:
                    loc="upper left", bbox_to_anchor=(1.02, 1), ncol=2,
                    handlelength=0, handletextpad=0, columnspacing=1.0,
                    frameon=False, fontsize=9, labelcolor="#666666")
-sub_round.suptitle("cfac corrections per round: converging to 0?\n"
+sub_round.suptitle((f"{CASE}: " if CASE else "")
+                   + "cfac corrections per round: converging to 0?\n"
                    f"(gray band = |value| < {LINTHRESH}, linear inside)",
                    fontsize=14)
 

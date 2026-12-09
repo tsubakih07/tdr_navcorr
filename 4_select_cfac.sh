@@ -7,8 +7,11 @@ set -euo pipefail
 #
 # Usage:
 #   cd tdr_navcorr
-#   ./4_select_cfac.sh                  # table of all rounds
-#   ./4_select_cfac.sh K ["reason"]     # adopt the cfac tested in round K
+#   ./4_select_cfac.sh <case>                  # table of all rounds
+#   ./4_select_cfac.sh <case> K ["reason"]     # adopt the cfac tested in round K
+#
+# <case> is the name of the case (its directory cases/<case>/). All the
+# paths below are in that directory.
 #
 # The corrections of round K (archive/cfac.*K) are the errors that
 # cns_eldo_cai still finds with the cfac applied in soloiv before that
@@ -26,17 +29,25 @@ set -euo pipefail
 # ============================================================
 
 NAV_DIR="$(cd "$(dirname "$0")" && pwd)"
-cd "$NAV_DIR"
 # shellcheck source=lib/common.sh
-source lib/common.sh
+source "$NAV_DIR/lib/common.sh"
+
+if [[ $# -lt 1 || $# -gt 3 ]]; then
+    echo "Usage: $0 <case> [K [\"reason\"]]"
+    print_cases "$NAV_DIR"
+    exit 1
+fi
+resolve_case "$NAV_DIR" "$1" || exit 1
+shift
+warn_old_layout "$NAV_DIR"
+cd "$CASE_DIR"
 
 if [[ ! -f archive/cfac.fore1 ]]; then
-    echo "Error: no round in archive/. Run ./3_run_navcorr.sh first."
+    echo "Error: no round in cases/$CASE/archive/. Run ./3_run_navcorr.sh $CASE first."
     exit 1
 fi
 migrate_total_names archive
-LAST=1
-while [[ -f "archive/cfac.fore$((LAST + 1))" ]]; do LAST=$((LAST + 1)); done
+LAST="$(last_round archive)"
 
 # ------------------------------------------------------------
 # Table: one row per round
@@ -101,6 +112,7 @@ table="$(printf '%s' "$rows" | awk -F'|' '
         }
     }')"
 
+echo "Case $CASE (cases/$CASE/)"
 echo "Corrections found in each round (largest |value| of fore and aft;"
 echo "* = smallest in the column). Round K tests the cfac applied before it."
 echo ""
@@ -111,7 +123,7 @@ if [[ $# -eq 0 ]]; then
     if [[ -f archive/selected/selection.txt ]]; then
         echo "Current choice: $(sed -n 's/^Adopted: //p' archive/selected/selection.txt)"
     fi
-    echo "To adopt the cfac tested in round K:  ./4_select_cfac.sh K \"reason\""
+    echo "To adopt the cfac tested in round K:  ./4_select_cfac.sh $CASE K \"reason\""
     exit 0
 fi
 
@@ -125,7 +137,7 @@ if ! [[ "$K" =~ ^[0-9]+$ ]] || [[ $K -lt 1 || $K -gt $LAST ]]; then
     exit 1
 fi
 if [[ $K -eq 1 ]]; then
-    src_fore="params/cfac.zero"; src_aft="params/cfac.zero"
+    src_fore="$NAV_DIR/params/cfac.zero"; src_aft="$NAV_DIR/params/cfac.zero"
     adopted="round 1: no cfac (all zero)"
 else
     src_fore="archive/cfac.fore$((K - 1))_total_m"
@@ -138,14 +150,13 @@ done
 
 radar_fore="$(radar_name fore 2> /dev/null || echo "fore radar")"
 radar_aft="$(radar_name aft 2> /dev/null || echo "aft radar")"
-case_name="$(sed -nE 's/^CASE="?([^"]*)"?.*/\1/p' archive/config.sh 2> /dev/null | head -1)"
 now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
 mkdir -p archive/selected
 to_soloiv_cfac "$src_fore" archive/selected/cfac.fore
 to_soloiv_cfac "$src_aft"  archive/selected/cfac.aft
 {
-    echo "Final cfac for case ${case_name:-unknown}"
+    echo "Final cfac for case $CASE"
     echo "Selected: $now by ${USER:-unknown}"
     echo "Adopted: $adopted"
     echo "Reason: ${REASON:-(none given)}"
@@ -161,10 +172,10 @@ to_soloiv_cfac "$src_aft"  archive/selected/cfac.aft
 } > archive/selected/selection.txt
 echo "$now  $adopted  (${REASON:-no reason given})" >> archive/selected/history.txt
 
-echo "Adopted: $adopted"
-echo "  archive/selected/cfac.fore  ($radar_fore)"
-echo "  archive/selected/cfac.aft   ($radar_aft)"
-echo "Recorded in archive/selected/selection.txt"
+echo "Case $CASE, adopted: $adopted"
+echo "  cases/$CASE/archive/selected/cfac.fore  ($radar_fore)"
+echo "  cases/$CASE/archive/selected/cfac.aft   ($radar_aft)"
+echo "Recorded in cases/$CASE/archive/selected/selection.txt"
 if [[ $K -ne $LAST ]]; then
     echo "Note: fore/cfac.fore and aft/cfac.aft still hold the latest sum (rounds 1-$LAST)."
 fi

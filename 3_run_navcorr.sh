@@ -4,13 +4,16 @@ set -euo pipefail
 
 # ============================================================
 # One round of navigation correction (navcorr_guide_doc.pdf,
-# "Main Navigation Correction")
+# "Main Navigation Correction") for one case
 #
 # Usage:
 #   cd tdr_navcorr
-#   ./3_run_navcorr.sh            # after the soloiv step on fore/ and aft/
-#   ./3_run_navcorr.sh --force    # skip the "all sweeps re-edited in
-#                                 #   soloiv?" check
+#   ./3_run_navcorr.sh <case>          # after the soloiv step on fore/ and aft/
+#   ./3_run_navcorr.sh <case> --force  # skip the "all sweeps re-edited in
+#                                      #   soloiv?" check
+#
+# <case> is the name of the case (its directory cases/<case>/). All the
+# paths below are in that directory, where the script runs.
 #
 # Steps:
 #   1. RadxConvert swp/ -> cfradial/, with the cfac applied in soloiv
@@ -29,34 +32,60 @@ set -euo pipefail
 #   5. plot_cfac.py -> archive/cfac_convergence.png
 #
 # Then in soloiv, for each of fore/ and aft/:
-#   ./2_prepare_step2.sh fore   (or aft), start soloiv from the new shell,
-#   copy VEL to VG / remove-aircraft-motion in VG / copy VG to VR,
-#   then type `exit`
+#   ./2_prepare_step2.sh <case> fore   (or aft), start soloiv from the
+#   new shell, copy VEL to VG / remove-aircraft-motion in VG /
+#   copy VG to VR, then type `exit`
 # and run this script again until the values are close to zero.
-# Then choose the final cfac with ./4_select_cfac.sh.
+# Then choose the final cfac with ./4_select_cfac.sh <case>.
+#
+# The tools (cns_eldo_cai, readnetcdf_DBZ_VR, params/, plot_cfac.py) are
+# taken from the tdr_navcorr directory. DATA_cns_run names its
+# directories relative to the case directory (see lib/common.sh).
 # ============================================================
 
-FORCE=0
-if [[ "${1:-}" == "--force" ]]; then FORCE=1; fi
-
 NAV_DIR="$(cd "$(dirname "$0")" && pwd)"
-cd "$NAV_DIR"
 # shellcheck source=lib/common.sh
-source lib/common.sh
+source "$NAV_DIR/lib/common.sh"
+
+usage() {
+    echo "Usage: $0 <case> [--force]"
+    print_cases "$NAV_DIR"
+    exit 1
+}
+FORCE=0
+CASE_ARG=""
+for a in "$@"; do
+    case "$a" in
+        --force) FORCE=1 ;;
+        -*)      usage ;;
+        *)       if [[ -n "$CASE_ARG" ]]; then usage; fi
+                 CASE_ARG="$a" ;;
+    esac
+done
+if [[ -z "$CASE_ARG" ]]; then usage; fi
+resolve_case "$NAV_DIR" "$CASE_ARG" || exit 1
+warn_old_layout "$NAV_DIR"
+cd "$CASE_DIR"
 
 if ! ls swp/cfrad.*.nc > /dev/null 2>&1; then
-    echo "Error: no sweep files in swp/. Run ./1_prepare_swp.sh first."
+    echo "Error: no sweep files in cases/$CASE/swp/. Run ./1_prepare_swp.sh first."
     exit 1
 fi
 if [[ ! -f DATA_cns_run ]]; then
-    echo "Error: DATA_cns_run not found. Run ./1_prepare_swp.sh first."
+    echo "Error: cases/$CASE/DATA_cns_run not found. Run ./1_prepare_swp.sh first."
     exit 1
 fi
+for p in readnetcdf_DBZ_VR cns_eldo_cai; do
+    if [[ ! -x "$NAV_DIR/$p" ]]; then
+        echo "Error: $NAV_DIR/$p not found: link it to the Airborne-Radar-QC"
+        echo "  program (see README.md, Requirements)."
+        exit 1
+    fi
+done
 
 # Round number = previous rounds in archive/ + 1
-N=1
-while [[ -f "archive/cfac.fore$N" ]]; do N=$((N + 1)); done
-PREV=$((N - 1))
+PREV="$(last_round archive)"
+N=$((PREV + 1))
 migrate_total_names archive
 
 # The sums below assume the swp files were re-edited in solo with the
@@ -68,13 +97,13 @@ if [[ $PREV -ge 1 && $FORCE -eq 0 ]]; then
     for dir in fore aft; do
         ref="archive/cfac.$dir$PREV"
         total="$(find "$dir" -maxdepth 1 -name 'cfrad.*.nc' | wc -l | tr -d ' ')"
-        old="$(find "$dir" -maxdepth 1 -name 'cfrad.*.nc' ! -newer "$ref" | sort)"
+        old="$(stale_sweeps "$dir" "$ref")"
         if [[ -n "$old" ]]; then
             n_old="$(wc -l <<< "$old" | tr -d ' ')"
-            echo "Error: $n_old of $total sweep files in $dir/ not changed since round $PREV:"
+            echo "Error: $n_old of $total sweep files in cases/$CASE/$dir/ not changed since round $PREV:"
             head -3 <<< "$old" | sed 's/^/    /'
             [[ $n_old -gt 3 ]] && echo "    ..."
-            echo "  Apply $dir/cfac.$dir in solo to all sweeps: ./2_prepare_step2.sh $dir"
+            echo "  Apply $dir/cfac.$dir in solo to all sweeps: ./2_prepare_step2.sh $CASE $dir"
             stale=1
         fi
     done
@@ -83,7 +112,7 @@ if [[ $PREV -ge 1 && $FORCE -eq 0 ]]; then
         exit 1
     fi
 fi
-echo "Round $N"
+echo "Case $CASE (cases/$CASE/), round $N"
 
 # ------------------------------------------------------------
 # 1. swp -> CfRadial
@@ -98,8 +127,8 @@ if [[ $PREV -ge 1 ]]; then
     cfac_fore="archive/cfac.fore${PREV}_total_m"
     cfac_aft="archive/cfac.aft${PREV}_total_m"
 else
-    cfac_fore="params/cfac.zero"
-    cfac_aft="params/cfac.zero"
+    cfac_fore="$NAV_DIR/params/cfac.zero"
+    cfac_aft="$NAV_DIR/params/cfac.zero"
 fi
 for f in "$cfac_fore" "$cfac_aft"; do
     if [[ ! -f "$f" ]]; then
@@ -114,8 +143,9 @@ mkdir -p cfradial corrections
 to_cfradial() {  # to_cfradial <cfac file> <sweep files...>
     local cfac="$1"
     shift
-    sed "s#^georeference_corrections_path = .*#georeference_corrections_path = \"${NAV_DIR}/${cfac}\";#" \
-        params/RadxConvert_cfradial_cfac0.params > corrections/RadxConvert.params
+    if [[ "$cfac" != /* ]]; then cfac="$CASE_DIR/$cfac"; fi
+    sed "s#^georeference_corrections_path = .*#georeference_corrections_path = \"${cfac}\";#" \
+        "$NAV_DIR/params/RadxConvert_cfradial_cfac0.params" > corrections/RadxConvert.params
     RadxConvert -params corrections/RadxConvert.params -outdir ./cfradial \
         -f "$@" >> corrections/RadxConvert.log 2>&1 || {
         echo "Error: RadxConvert failed, see corrections/RadxConvert.log"
@@ -123,8 +153,8 @@ to_cfradial() {  # to_cfradial <cfac file> <sweep files...>
     }
 }
 echo "Converting sweep files to CfRadial..."
-echo "  fore: corrections from $cfac_fore"
-echo "  aft:  corrections from $cfac_aft"
+echo "  fore: corrections from ${cfac_fore#"$NAV_DIR"/}"
+echo "  aft:  corrections from ${cfac_aft#"$NAV_DIR"/}"
 fore_files=(swp/cfrad.*-TM_*.nc)
 aft_files=(swp/cfrad.*-TS_*.nc)
 [[ -e "${fore_files[0]}" ]] && to_cfradial "$cfac_fore" "${fore_files[@]}"
@@ -147,7 +177,7 @@ if [[ -n "$missing" ]]; then
     echo "Error: $n_missing field(s) missing in the sweep files:"
     printf '%s' "$missing" | head -5
     if [[ $n_missing -gt 5 ]]; then echo "    ..."; fi
-    echo "Do the solo step on all sweeps: ./2_prepare_step2.sh fore (and aft)."
+    echo "Do the solo step on all sweeps: ./2_prepare_step2.sh $CASE fore (and aft)."
     exit 1
 fi
 
@@ -162,8 +192,8 @@ fi
 )
 NUMFILES="$(head -1 cfradial/filelist)"
 echo "Extracting rays from $NUMFILES CfRadial files..."
-(cd cfradial && ../readnetcdf_DBZ_VR filelist > readnetcdf.log 2>&1) || {
-    echo "Error: readnetcdf_DBZ_VR failed, see cfradial/readnetcdf.log"
+(cd cfradial && "$NAV_DIR/readnetcdf_DBZ_VR" filelist > readnetcdf.log 2>&1) || {
+    echo "Error: readnetcdf_DBZ_VR failed, see cases/$CASE/cfradial/readnetcdf.log"
     exit 1
 }
 # readnetcdf_DBZ_VR exits with status 0 even when it stops at an error,
@@ -174,7 +204,7 @@ for i in $(seq 1 "$NUMFILES"); do
 done
 if [[ $n_txt -ne $NUMFILES ]]; then
     echo "Error: readnetcdf_DBZ_VR wrote $n_txt of $NUMFILES text files,"
-    echo "see cfradial/readnetcdf.log"
+    echo "see cases/$CASE/cfradial/readnetcdf.log"
     exit 1
 fi
 
@@ -187,8 +217,9 @@ mv DATA_cns_run.tmp DATA_cns_run
 # 3. Navigation correction
 # ------------------------------------------------------------
 echo "Running cns_eldo_cai..."
-./cns_eldo_cai DATA_cns_run > corrections/cns_eldo_cai.log 2>&1 || {
-    echo "Error: cns_eldo_cai failed, see corrections/cns_eldo_cai.log"
+# in the case directory: DATA_cns_run names ./corrections and ./cfradial
+"$NAV_DIR/cns_eldo_cai" DATA_cns_run > corrections/cns_eldo_cai.log 2>&1 || {
+    echo "Error: cns_eldo_cai failed, see cases/$CASE/corrections/cns_eldo_cai.log"
     exit 1
 }
 
@@ -251,10 +282,11 @@ to_soloiv_cfac "archive/cfac.fore${N}_total_m" fore/cfac.fore
 to_soloiv_cfac "archive/cfac.aft${N}_total_m"  aft/cfac.aft
 
 echo ""
-echo "Round $N corrections (archive/cfac.*$N):"
+echo "Case $CASE, round $N corrections (cases/$CASE/archive/cfac.*$N):"
 paste "archive/cfac.fore$N" "archive/cfac.aft$N" | awk -F'\t' '{printf "  fore: %-32s aft: %s\n", $1, $2}'
 echo ""
-echo "Cumulative cfac: archive/cfac.fore${N}_total_m, archive/cfac.aft${N}_total_m (m);"
+echo "Cumulative cfac (in cases/$CASE/):"
+echo "  archive/cfac.fore${N}_total_m, archive/cfac.aft${N}_total_m (m);"
 echo "  for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft."
 
 # ------------------------------------------------------------
@@ -274,8 +306,8 @@ done
 echo ""
 if [[ -z "$plot_py" ]]; then
     echo "Warning: no python with matplotlib found (set PYTHON=...); skipped the plot."
-elif MPLBACKEND=Agg "$plot_py" plot_cfac.py archive "$plot_png" > /dev/null; then
-    echo "Convergence plot: $plot_png"
+elif MPLBACKEND=Agg "$plot_py" "$NAV_DIR/plot_cfac.py" archive "$plot_png" > /dev/null; then
+    echo "Convergence plot: cases/$CASE/$plot_png"
     if command -v open > /dev/null 2>&1; then
         open "$plot_png"
     elif command -v xdg-open > /dev/null 2>&1; then
@@ -286,9 +318,9 @@ else
 fi
 echo "------------------------------------------------------------"
 echo "Next: in soloiv, on all sweeps of each radar"
-echo "  fore: ./2_prepare_step2.sh fore   (start soloiv from the new shell)"
-echo "  aft:  ./2_prepare_step2.sh aft"
+echo "  fore: ./2_prepare_step2.sh $CASE fore   (start soloiv from the new shell)"
+echo "  aft:  ./2_prepare_step2.sh $CASE aft"
 echo "  copy VEL to VG / remove-aircraft-motion in VG / copy VG to VR, then exit"
-echo "then ./3_run_navcorr.sh again until the values are close to zero,"
-echo "and choose the final cfac with ./4_select_cfac.sh."
+echo "then ./3_run_navcorr.sh $CASE again until the values are close to zero,"
+echo "and choose the final cfac with ./4_select_cfac.sh $CASE."
 echo "------------------------------------------------------------"

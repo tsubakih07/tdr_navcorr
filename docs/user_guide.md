@@ -1,7 +1,8 @@
 # tdr_navcorr User Guide
 
 Navigation and pointing corrections (cfac) for the NOAA P-3 Tail Doppler Radar.
-Applies to tdr_navcorr commit `6d013ed` (December 8, 2026) and later. Last updated December 8, 2026.
+Applies to tdr_navcorr with case directories (`cases/<case>/`, December 8, 2026) and later. Last
+updated December 8, 2026.
 
 > [!NOTE]
 > **Status.** The workflow has been tested on one calibration period so far (2024-10-08
@@ -48,14 +49,18 @@ The correction is iterative. Each round finds the errors that remain with the cf
 soloiv before it, and the cfac for the next round is the sum of all rounds so far. You repeat
 rounds until the corrections are close to zero, then adopt the cfac that tested best.
 
+Each period is a *case*, named by `CASE` in its config. A case has its own working directory,
+`cases/<case>/`, and every script after Step 1 takes the case name as its first argument, so
+several periods (for example two legs of a flight) can be worked on side by side.
+
 | Step | Command | Where | What happens |
 |---|---|---|---|
-| 1 | `./1_prepare_swp.sh configs/<case>.sh` | Terminal | Converts the Sigmet RAW files of the period to CfRadial sweep files, splits them into `fore/` and `aft/`, and writes `DATA_cns_run`. |
-| 2 | `./2_prepare_step2.sh fore`, then `aft` | Terminal, then soloiv (by hand) | Rebuilds the ground-relative velocity `VR` in every sweep (and `SW`, `NCP` in round 1). |
-| 3 | `./3_run_navcorr.sh` | Terminal | Runs one round of `cns_eldo_cai`, saves it, updates the cumulative cfac and plots all rounds. |
+| 1 | `./1_prepare_swp.sh configs/<case>.sh` | Terminal | Creates `cases/<case>/`, converts the Sigmet RAW files of the period to CfRadial sweep files, splits them into `fore/` and `aft/`, and writes `DATA_cns_run`. |
+| 2 | `./2_prepare_step2.sh <case> fore`, then `aft` | Terminal, then soloiv (by hand) | Rebuilds the ground-relative velocity `VR` in every sweep (and `SW`, `NCP` in round 1). |
+| 3 | `./3_run_navcorr.sh <case>` | Terminal | Runs one round of `cns_eldo_cai`, saves it, updates the cumulative cfac and plots all rounds. |
 | 4 | Steps 2 and 3 again | soloiv, then terminal | Applies the latest cumulative cfac in soloiv and tests it in the next round. |
-| 5 | `./4_select_cfac.sh [K "reason"]` | Terminal | Shows a table of all rounds and records the cfac you adopt. |
-| 6 | `cp -R archive …`, `./start_over.sh` | Terminal | Saves the results and clears the working directories for the next period. |
+| 5 | `./4_select_cfac.sh <case> [K "reason"]` | Terminal | Shows a table of all rounds and records the cfac you adopt. |
+| 6 | `./list_cases.sh`, `./start_over.sh <case>` | Terminal | Lists all cases and where each stands; deletes one case to redo it. |
 
 ## 2. Quick start
 
@@ -63,24 +68,27 @@ The whole procedure for one period, once the software is set up ([Section 3](#3-
 
 ```bash
 cd ~/git/tdr_navcorr
-cp configs/20241008I1_example.sh configs/<case>.sh   # then edit it
-./1_prepare_swp.sh configs/<case>.sh
+cp configs/20241008I1_example.sh configs/<case>.sh   # then edit it (CASE="<case>", ...)
+./1_prepare_swp.sh configs/<case>.sh                 # creates cases/<case>/
 
 # Round 1: rebuild VR in soloiv, fore and aft
-./2_prepare_step2.sh fore   # start soloiv here, run the 5 commands, exit
-./2_prepare_step2.sh aft    # same for aft, exit
-./3_run_navcorr.sh
+./2_prepare_step2.sh <case> fore   # start soloiv here, run the 5 commands, exit
+./2_prepare_step2.sh <case> aft    # same for aft, exit
+./3_run_navcorr.sh <case>
 
 # Rounds 2, 3, ...: apply the latest cfac, rebuild VR, run the next round
-./2_prepare_step2.sh fore   # check "Opening cfac file", run the 3 commands, exit
-./2_prepare_step2.sh aft
-./3_run_navcorr.sh          # repeat until the corrections are close to zero
+./2_prepare_step2.sh <case> fore   # check "Opening cfac file", run the 3 commands, exit
+./2_prepare_step2.sh <case> aft
+./3_run_navcorr.sh <case>          # repeat until the corrections are close to zero
 
-./4_select_cfac.sh                       # table of all rounds
-./4_select_cfac.sh <K> "<reason>"        # record the final cfac
-cp -R archive path/to/results/<case>     # save before clearing
-./start_over.sh
+./4_select_cfac.sh <case>                  # table of all rounds
+./4_select_cfac.sh <case> <K> "<reason>"   # record the final cfac
+
+./list_cases.sh                    # all cases and what is next in each
 ```
+
+`<case>` may also be given as `cases/<case>` (with tab completion). The results stay in
+`cases/<case>/archive/`; nothing has to be cleared before the next period.
 
 soloiv Editor commands, run on all sweeps (First Sweep to Last Sweep):
 
@@ -169,7 +177,7 @@ cp configs/20241008I1_example.sh configs/<case>.sh
 
 ```bash
 BASE_DIR="${HOME}/git/noaa_tdr"              # holds data/raw/TDR
-CASE="20241008I1_example"                    # name of the period
+CASE="20241008I1_example"                    # name of the case -> cases/<CASE>/
 RAW_DIRS=(                                   # Sigmet RAW files
     "${BASE_DIR}/data/raw/TDR/Milton/20241008I1/TM"
     "${BASE_DIR}/data/raw/TDR/Milton/20241008I1/TS"
@@ -180,8 +188,10 @@ LAT_ORIGIN="24.87"                           # approx. lat/lon of the period
 LON_ORIGIN="-87.06"
 ```
 
-`TM` holds the fore antenna (tilt +20°) and `TS` the aft antenna (tilt −20°). Times are UTC in
-the form `YYYY-MM-DD hh:mm:ss`. Then run:
+`CASE` names the case directory, so it must be a single directory name (letters, digits, `.`,
+`_`, `-`), and each period needs its own. For several legs of one flight, use names such as
+`20241008H1_leg1` and `20241008H1_leg2`. `TM` holds the fore antenna (tilt +20°) and `TS` the
+aft antenna (tilt −20°). Times are UTC in the form `YYYY-MM-DD hh:mm:ss`. Then run:
 
 ```bash
 ./1_prepare_swp.sh configs/<case>.sh
@@ -189,31 +199,33 @@ the form `YYYY-MM-DD hh:mm:ss`. Then run:
 
 The script:
 
-1. selects the Sigmet RAW files whose file-name time falls in the window (for example
+1. creates the case directory `cases/<case>/`; all the paths below are inside it;
+2. selects the Sigmet RAW files whose file-name time falls in the window (for example
    `3TM241008091844.RAW8KRZ` is 2024-10-08 09:18:44 UTC);
-2. converts them to CfRadial sweep files and moves the fore sweeps to `fore/` and the aft sweeps
+3. converts them to CfRadial sweep files and moves the fore sweeps to `fore/` and the aft sweeps
    to `aft/`;
-3. links all sweep files into `swp/`;
-4. writes `DATA_cns_run` from `params/DATA_cns_template`, filling in the number of files, the
+4. links all sweep files into `swp/`;
+5. writes `DATA_cns_run` from `params/DATA_cns_template`, filling in the number of files, the
    date, the time window and the origin;
-5. saves the config, the RadxConvert log and the tool versions in `archive/` (`config.sh`,
+6. saves the config, the RadxConvert log and the tool versions in `archive/` (`config.sh`,
    `RadxConvert_swp.log`, `versions.txt`).
 
-It refuses to run while `swp/`, `fore/`, `aft/` or `archive/` already holds a period (see
-[Step 6](#step-6-save-the-results-and-start-a-new-period)). A window may cross 0 UTC: the stop
-time is then written as HHMMSS + 240000, as `cns_eldo_cai` expects (23:55:00–00:05:00 becomes
+It refuses to run if the case is already set up (see
+[Step 6](#step-6-work-on-several-periods)). A window may cross 0 UTC: the stop time is then
+written as HHMMSS + 240000, as `cns_eldo_cai` expects (23:55:00–00:05:00 becomes
 `235500 240500`).
 
-Before going on, look at the sweep files in `fore/` and `aft/`, and at the settings in
-`DATA_cns_run` ([Section 8](#8-default-settings-data_cns_run)).
+Before going on, look at the sweep files in `cases/<case>/fore/` and `aft/`, and at the
+settings in `cases/<case>/DATA_cns_run` ([Section 8](#8-default-settings-data_cns_run)).
 
 ### Step 2: Rebuild VR in soloiv (round 1)
 
 Do this for the fore antenna, then for the aft antenna.
 
-1. Run `./2_prepare_step2.sh fore`. It opens a new shell in `fore/` and prints the radar name,
-   taken from the sweep file names, and the commands. In round 1 there is no cfac file yet, so
-   `CFAC_FILES` is left unset.
+1. Run `./2_prepare_step2.sh <case> fore`. It opens a new shell in `cases/<case>/fore/` and
+   prints the case, the radar name, taken from the sweep file names, and the commands. The
+   prompt of that shell starts with `[navcorr <case> fore]`, so that shells of different cases
+   are not mixed up. In round 1 there is no cfac file yet, so `CFAC_FILES` is left unset.
 2. Start soloiv from that shell and open the sweeps.
 3. Right-click in the soloiv window and choose **Editor** (Figure 1a).
 4. Paste the five round-1 commands into **Commands For Each Ray**. Click **First Sweep** and
@@ -222,7 +234,7 @@ Do this for the fore antenna, then for the aft antenna.
 5. To check, right-click and choose **Parameters + Colors**: `VG`, `VR`, `SW` and `NCP` should
    be listed (Figure 1b).
 6. Close soloiv and type `exit`. You are back in tdr_navcorr, and `CFAC_FILES` is gone with that
-   shell. Repeat with `./2_prepare_step2.sh aft`.
+   shell. Repeat with `./2_prepare_step2.sh <case> aft`.
 
 ![soloiv right-click menu with the Editor entry](img/soloiv_menu.png)
 ![soloiv Parameters and Colors window listing VG, VR, SW and NCP](img/soloiv_parameters.png)
@@ -244,10 +256,10 @@ Last Sweep set Start Time 0 and Stop Time −1, so OK Do It! applies the command
 ### Step 3: Run one round
 
 ```bash
-./3_run_navcorr.sh
+./3_run_navcorr.sh <case>
 ```
 
-In order, the script:
+The script works in `cases/<case>/` (all the paths below are inside it). In order, it:
 
 1. from round 2 on, stops unless every sweep file in `fore/` and in `aft/` has changed since the
    previous round, and lists the files that have not;
@@ -261,7 +273,8 @@ In order, the script:
    [Section 7.2](#72-sign-of-the-drift-correction)), adds it to the cumulative cfac, writes
    `fore/cfac.fore` and `aft/cfac.aft` for soloiv, keeps the rest of the `cns_eldo_cai` output in
    `archive/correctionsN/` and appends the tool versions to `archive/versions.txt`;
-6. plots all rounds to `archive/cfac_convergence.png` and opens it.
+6. plots all rounds to `archive/cfac_convergence.png`, with the case name in the title, and
+   opens it.
 
 After each round, check the convergence plot (Figure 3). The upper panels show the correction
 found in each round, which should fall toward zero. The lower panels show the cumulative cfac
@@ -279,7 +292,7 @@ The script also prints the corrections of the round, fore and aft side by side. 
 round 10 of the test period (`...` stands for lines that are 0.000):
 
 ```text
-Round 10 corrections (archive/cfac.*10):
+Case 20241008I1_test, round 10 corrections (cases/20241008I1_test/archive/cfac.*10):
   ...
   fore: range_delay_corr       =   3.437 aft: range_delay_corr       =   3.436
   ...
@@ -290,27 +303,28 @@ Round 10 corrections (archive/cfac.*10):
   fore: rot_angle_corr         =  -0.001 aft: rot_angle_corr         =  -0.004
   fore: tilt_corr              =   0.003 aft: tilt_corr              =   0.003
 
-Cumulative cfac: archive/cfac.fore10_total_m, archive/cfac.aft10_total_m (m);
+Cumulative cfac (in cases/20241008I1_test/):
+  archive/cfac.fore10_total_m, archive/cfac.aft10_total_m (m);
   for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft.
 ```
 
 > [!NOTE]
-> `./3_run_navcorr.sh --force` skips the check in item 1, for example after you change only
-> `DATA_cns_run`. A forced run is still added to the total; if that is not what you want, delete
+> `./3_run_navcorr.sh <case> --force` skips the check in item 1, for example after you change
+> only `DATA_cns_run`. A forced run is still added to the total; if that is not what you want, delete
 > the last round's files from `archive/` first.
 
 ### Step 4: Apply the corrections and repeat
 
-1. Run `./2_prepare_step2.sh fore`. `CFAC_FILES` now names `fore/cfac.fore`, the cumulative cfac
-   written by the last round.
+1. Run `./2_prepare_step2.sh <case> fore`. `CFAC_FILES` now names `cfac.fore` in
+   `cases/<case>/fore/`, the cumulative cfac written by the last round of that case.
 2. Start soloiv from that shell. When it reads the sweeps it must print
    `Opening cfac file: cfac.fore`. If it does not, the cfac is **not** applied: soloiv says
    nothing when the radar name in `CFAC_FILES` does not match the files. Quit and check the
    radar name.
 3. In the Editor, run the first three commands on all sweeps: `copy VEL to VG`,
    `remove-aircraft-motion in VG`, `copy VG to VR`.
-4. Close soloiv, type `exit`, and do the same with `./2_prepare_step2.sh aft`.
-5. Run `./3_run_navcorr.sh`.
+4. Close soloiv, type `exit`, and do the same with `./2_prepare_step2.sh <case> aft`.
+5. Run `./3_run_navcorr.sh <case>`.
 
 > [!IMPORTANT]
 > Re-edit every sweep of both antennas before each round. The cumulative sums assume it: a radar
@@ -331,7 +345,7 @@ not always the latest sum: `fore/cfac.fore` and `aft/cfac.aft` after the last ro
 been tested yet.
 
 ```bash
-./4_select_cfac.sh
+./4_select_cfac.sh <case>
 ```
 
 This prints one row per round:
@@ -363,37 +377,83 @@ Rounds 1–6 in this example were run before the drift-sign fix, which is why th
 doubles up to round 6 and `VDOPsurf_sd` grows with it. To record a choice:
 
 ```bash
-./4_select_cfac.sh 9 "smallest corrections; round 10 agrees"
+./4_select_cfac.sh 20241008I1_test 9 "smallest corrections; round 10 agrees"
 ```
 
 This writes the cfac tested in that round, in DORADE units (altitude terms in km), to
-`archive/selected/cfac.fore` and `archive/selected/cfac.aft`. It records the round, the reason,
+`cases/<case>/archive/selected/cfac.fore` and `cfac.aft`. It records the round, the reason,
 the date and the table in `archive/selected/selection.txt`, and adds one line per choice to
 `archive/selected/history.txt`.
 
-To adopt the latest sum instead, apply it in soloiv and run `./3_run_navcorr.sh` once more, so
-that it is tested as the next round.
+To adopt the latest sum instead, apply it in soloiv and run `./3_run_navcorr.sh <case>` once
+more, so that it is tested as the next round.
 
-**Applying the final cfac.** Apply `archive/selected/cfac.fore` and `cfac.aft` to the rest of
+**Applying the final cfac.** Apply `cases/<case>/archive/selected/cfac.fore` and `cfac.aft` to the rest of
 the flight in soloiv, the same way as in Step 4: put the cfac file in the directory where you
 start soloiv, set `CFAC_FILES` with the radar name (for example
 `CFAC_FILES="N43RF-TM > cfac.fore"`; soloiv compares the first 8 characters of the instrument
 name), and check that soloiv prints `Opening cfac file` before you edit.
 
-### Step 6: Save the results and start a new period
+### Step 6: Work on several periods
+
+A new period does not disturb the cases already there. Give its config its own `CASE` and run
+Step 1:
 
 ```bash
-cp -R archive path/to/results/<case>    # no trailing slash on archive
-./start_over.sh
-./1_prepare_swp.sh configs/<new_case>.sh
+cp configs/20241008I1_example.sh configs/20241008H1.sh   # set CASE, RAW_DIRS, window, origin
+./1_prepare_swp.sh configs/20241008H1.sh
 ```
 
-`start_over.sh` deletes everything in `swp/`, `fore/`, `aft/`, `archive/`, `corrections/` and
-`cfradial/` of the tdr_navcorr directory, wherever you run it from. It first lists what it will
-delete, says how many rounds `archive/` holds and whether a final cfac has been selected, and
-deletes only if you type `yes`.
+Then work on each case with its own name, in any order: for example, rebuild `VR` for one case
+in soloiv while a round of another case runs in a second terminal. The scripts of different
+cases can run at the same time, because each writes only in its own `cases/<case>/`. Do not run
+two scripts on the same case at once.
+
+To see where each case stands:
+
+```bash
+./list_cases.sh
+```
+
+```text
+case                   window (UTC)                   rounds final  next
+20241008H1             2024-10-08 …                        0     -  soloiv: fore aft
+20241008I1_test        2024-10-08 09:18:00-09:28:00       10     -  soloiv: fore aft
+```
+
+`rounds` is the number of rounds run, `final` the round adopted with `4_select_cfac.sh`, and
+`next` what is left before the next round: `soloiv: fore aft` names the antennas whose sweep
+files have not all been re-edited since Step 1 or the last round (the same test as Step 3), and
+`3_run_navcorr` means both have.
+
+**Redoing a case.** To start a case over, delete it and set it up again:
+
+```bash
+cp -R cases/<case>/archive path/to/results/<case>   # if you need the rounds elsewhere
+./start_over.sh <case>
+./1_prepare_swp.sh configs/<case>.sh
+```
+
+`start_over.sh <case>` deletes `cases/<case>/` and nothing else, wherever you run it from. It
+first lists what it will delete, says how many rounds `archive/` holds and whether a final cfac
+has been selected, and deletes only if you type `yes`.
+
+**Moving a period of the old layout.** Before case directories, the working directories (`swp/`,
+`fore/`, `aft/`, `archive/`, `cfradial/`, `corrections/`, `DATA_cns_run`) were in the
+tdr_navcorr directory itself. If they are still there, the scripts print a warning with the
+commands to move them into a case:
+
+```bash
+mkdir -p cases/<case>
+mv swp fore aft archive cfradial corrections DATA_cns_run cases/<case>/
+```
+
+Use `mv`, not `cp`: Step 3 compares the times of the sweep files with the last round, and `cp`
+(without `-p`) changes them. The next `./3_run_navcorr.sh <case>` continues with the next round.
 
 ## 6. Files and units
+
+All the files below are in the case directory, `cases/<case>/`.
 
 | File | Content | Altitude terms | Give to soloiv? |
 |---|---|---|---|
@@ -456,9 +516,15 @@ rebuilt exactly, so commit the tools before a run whose results you will publish
 
 ## 8. Default settings (DATA_cns_run)
 
-`1_prepare_swp.sh` writes `DATA_cns_run` from `params/DATA_cns_template` and fills in lines 3–6.
-The rest follows the navigation correction guide. Edit `DATA_cns_run` after Step 1 if a period
-needs something different; the file used in each round is saved as `archive/DATA_cns_runN`.
+`1_prepare_swp.sh` writes `cases/<case>/DATA_cns_run` from `params/DATA_cns_template` and fills
+in lines 3–6. The rest follows the navigation correction guide. Edit `DATA_cns_run` after Step 1
+if a period needs something different; the file used in each round is saved as
+`archive/DATA_cns_runN`.
+
+Lines 1–2 name the output and input directories relative to the case directory
+(`./corrections`, `./cfradial`), where Step 3 runs `cns_eldo_cai`. Keep them so:
+`cns_eldo_cai` holds these names in 60 characters, and an absolute path to a case directory is
+longer.
 
 | Line | Setting | Default | Notes |
 |---|---|---|---|
@@ -482,12 +548,15 @@ fills it from `SQI`.
 | Message | Cause and fix |
 |---|---|
 | `Error: K field(s) missing in the sweep files:` | Step 2 has not been done on the files listed. Run it on all sweeps of both antennas. |
-| `Error: readnetcdf_DBZ_VR wrote K of M text files` | See `cfradial/readnetcdf.log`; the program stops at the first missing variable. `No variable named eastward_wind found` means an older soloiv dropped the winds: rebuild soloiv. |
-| `Error: K of M sweep files in fore/ (aft/) not changed since round N:` | The cfac of the previous round was not applied to all sweeps of that antenna. Apply it with `./2_prepare_step2.sh fore` (or `aft`), or use `--force`. |
-| `Error: swp/ is not empty.` (Step 1) | A period is already set up. Save `archive/` and run `./start_over.sh`. |
+| `Error: readnetcdf_DBZ_VR wrote K of M text files` | See `cases/<case>/cfradial/readnetcdf.log`; the program stops at the first missing variable. `No variable named eastward_wind found` means an older soloiv dropped the winds: rebuild soloiv. |
+| `Error: K of M sweep files in cases/<case>/fore/ (aft/) not changed since round N:` | The cfac of the previous round was not applied to all sweeps of that antenna. Apply it with `./2_prepare_step2.sh <case> fore` (or `aft`), or use `--force`. |
+| `Error: case <case> is already set up` (Step 1) | The config's `CASE` names a case that exists. Give a new period its own `CASE`, or delete the case with `./start_over.sh <case>` to redo it. |
+| `Error: no case '<case>'` | There is no `cases/<case>/`. The message lists the cases; so does `./list_cases.sh`. |
+| `Error: this is already the step-2 shell of …` | `2_prepare_step2.sh` was run inside a step-2 shell. Type `exit` first. |
+| `Warning: … holds working directories of the old layout` | Move them into a case directory ([Step 6](#step-6-work-on-several-periods)). |
 | `Error: cannot get one radar name from the sweep file names` | `fore/` or `aft/` holds files of more than one radar, or names not in the form `cfrad.<start>_to_<end>_<radar>_<scan>.nc`. |
 | `Error: no raw files between …` | Check `RAW_DIRS` and the window (UTC). Files are selected by the time in the Sigmet file name. |
-| `Error: cns_eldo_cai failed` | See `corrections/cns_eldo_cai.log`. Check the date, time window and origin in `DATA_cns_run`. |
+| `Error: cns_eldo_cai failed` | See `cases/<case>/corrections/cns_eldo_cai.log`. Check the date, time window and origin in `cases/<case>/DATA_cns_run`. |
 | soloiv: `Unable to open cfac.fore` | `CFAC_FILES` names a file that is not there. Start soloiv from the shell that `2_prepare_step2.sh` opens. |
 | soloiv does not print `Opening cfac file` (round 2 on) | The radar name in `CFAC_FILES` does not match the files, so no cfac was applied. Quit soloiv and check the name. |
 | `Warning: no python with matplotlib found` | Set `PYTHON=/path/to/python`. The round itself was saved. |

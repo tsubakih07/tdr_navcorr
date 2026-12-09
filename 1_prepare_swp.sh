@@ -3,19 +3,23 @@
 set -euo pipefail
 
 # ============================================================
-# Prepare the navcorr directory for one ~10-minute period
+# Set up the case directory for one ~10-minute period
 # (layout follows navcorr_guide_doc.pdf)
 #
 # Usage:
 #   cd tdr_navcorr
 #   ./1_prepare_swp.sh configs/<case>.sh
 #
+# Creates cases/<CASE>/ (CASE from the config) with
 #   fore/     CfRadial sweep files of the fore radar (N43RF-TM)
 #   aft/      CfRadial sweep files of the aft radar  (N43RF-TS)
 #   swp/      symlinks to all sweep files in fore/ and aft/
 #             (read by 3_run_navcorr.sh)
 #   DATA_cns_run  from params/DATA_cns_template (date, time, origin)
 #   archive/config.sh, archive/RadxConvert_swp.log, archive/versions.txt
+# Each case has its own directory, so several periods can be worked on
+# side by side; the other scripts take the case name as their first
+# argument.
 #
 # The sweep files are CfRadial (CfRadial1), one file per sweep. soloiv
 # (branch fix/issue-25-editor-bugs or later) writes an edit back to the
@@ -24,8 +28,8 @@ set -euo pipefail
 # are in fore/ and aft/, where soloiv edits them, and swp/ only links to
 # them.
 #
-# Next: initial correction in soloiv (./2_prepare_step2.sh fore, then
-# aft), then ./3_run_navcorr.sh
+# Next: initial correction in soloiv (./2_prepare_step2.sh <case> fore,
+# then aft), then ./3_run_navcorr.sh <case>
 # ============================================================
 
 if [[ $# -ne 1 ]]; then
@@ -42,6 +46,7 @@ NAV_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib/common.sh
 source "$NAV_DIR/lib/common.sh"
 CONFIG="$(cd "$(dirname "$CONFIG")" && pwd)/$(basename "$CONFIG")"
+# relative paths in the config are relative to the tdr_navcorr directory
 cd "$NAV_DIR"
 
 # shellcheck source=/dev/null
@@ -55,6 +60,12 @@ if [[ -z "${RAW_DIRS+x}" || ${#RAW_DIRS[@]} -eq 0 ]]; then
     echo "Error: RAW_DIRS not set in config"
     exit 1
 fi
+if ! case_name_ok "$CASE"; then
+    echo "Error: CASE=\"$CASE\" in the config: it names the case directory"
+    echo "  cases/<CASE>/, so use letters, digits, '.', '_' and '-' only."
+    exit 1
+fi
+CASE_DIR="$NAV_DIR/cases/$CASE"
 
 t0="${START_TIME//[^0-9]/}"
 t1="${END_TIME//[^0-9]/}"
@@ -80,12 +91,15 @@ if [[ "${t1:0:8}" != "${t0:0:8}" ]]; then
     echo "Window crosses 0 UTC: HHMMSS_STOP written as $hms_stop"
 fi
 
-# Refuse to overwrite a period that is already being worked on
+warn_old_layout "$NAV_DIR"
+
+# Refuse to overwrite a case that is already being worked on
 for d in swp fore aft archive; do
-    if [[ -d "$d" && -n "$(ls -A "$d")" ]]; then
-        echo "Error: $d/ is not empty. Save archive/ if you need it"
-        echo "(cp -R archive path/to/results/<case>), then clear the working"
-        echo "directories with ./start_over.sh"
+    if [[ -d "$CASE_DIR/$d" && -n "$(ls -A "$CASE_DIR/$d")" ]]; then
+        echo "Error: case $CASE is already set up (cases/$CASE/$d/ is not empty)."
+        echo "  For another period, give its config another CASE."
+        echo "  To set this case up again from the start, delete it first"
+        echo "  (with all its rounds): ./start_over.sh $CASE"
         exit 1
     fi
 done
@@ -96,6 +110,11 @@ done
 # ------------------------------------------------------------
 files=()
 for d in "${RAW_DIRS[@]}"; do
+    if [[ ! -d "$d" ]]; then
+        echo "Error: RAW_DIRS: no directory $d"
+        exit 1
+    fi
+    d="$(cd "$d" && pwd)"   # absolute: the conversion runs in the case directory
     for f in "$d"/*; do
         name="$(basename "$f")"
         if [[ "$name" =~ T[A-Z]([0-9]{12})\. ]]; then
@@ -110,19 +129,21 @@ if [[ ${#files[@]} -eq 0 ]]; then
     echo "Error: no raw files between $START_TIME and $END_TIME"
     exit 1
 fi
-echo "Case: $CASE"
+echo "Case: $CASE (cases/$CASE/)"
 echo "Window: $START_TIME - $END_TIME (${#files[@]} raw files)"
 
 # ------------------------------------------------------------
 # Sigmet RAW -> CfRadial sweep files in fore/ and aft/
 # ------------------------------------------------------------
+mkdir -p "$CASE_DIR"
+cd "$CASE_DIR"
 mkdir -p swp fore aft archive corrections cfradial
-tmpdir="$(mktemp -d "$NAV_DIR/swp/.convert.XXXXXX")"
+tmpdir="$(mktemp -d "$CASE_DIR/swp/.convert.XXXXXX")"
 echo "Converting to CfRadial sweep files..."
 # The log goes to archive/: corrections/ is cleared every round.
 RadxConvert -cfradial -outdir "$tmpdir" -f "${files[@]}" \
     > archive/RadxConvert_swp.log 2>&1 || {
-    echo "Error: RadxConvert failed, see archive/RadxConvert_swp.log"
+    echo "Error: RadxConvert failed, see cases/$CASE/archive/RadxConvert_swp.log"
     rm -rf "$tmpdir"
     exit 1
 }
@@ -145,7 +166,7 @@ rm -rf "$tmpdir"
 
 NUMFILES=$((nfore + naft))
 if [[ $NUMFILES -eq 0 ]]; then
-    echo "Error: RadxConvert wrote no sweep files, see archive/RadxConvert_swp.log"
+    echo "Error: RadxConvert wrote no sweep files, see cases/$CASE/archive/RadxConvert_swp.log"
     exit 1
 fi
 echo "Sweep files: $NUMFILES (fore $nfore, aft $naft)"
@@ -154,28 +175,29 @@ if [[ $NUMFILES -ne ${#files[@]} ]]; then
 fi
 
 # ------------------------------------------------------------
-# DATA_cns_run
+# DATA_cns_run (directories relative to the case directory)
 # ------------------------------------------------------------
 sed -e "s/^NUMFILES /${NUMFILES} /" \
     -e "s/^DD MM YYYY /${t0:6:2} ${t0:4:2} ${t0:0:4} /" \
     -e "s/^HHMMSS_START HHMMSS_STOP /${hms_start} ${hms_stop} /" \
     -e "s/^LAT_ORIGIN LON_ORIGIN /${LAT_ORIGIN} ${LON_ORIGIN} /" \
-    params/DATA_cns_template > DATA_cns_run
+    "$NAV_DIR/params/DATA_cns_template" > DATA_cns_run
 cp "$CONFIG" archive/config.sh
 record_versions "$NAV_DIR" "step 1 (1_prepare_swp.sh)" >> archive/versions.txt
 
 cat <<EOF
-Step 1: Completed.
-    Check the sweep files in fore/ and aft/ for the period
+Step 1: Completed. Case directory: cases/$CASE/
+    Check the sweep files in cases/$CASE/fore/ and aft/, and
+    cases/$CASE/DATA_cns_run
 
 Step 2: initial navigation correction in soloiv, on all sweeps in fore/ and aft/.
-    Run ./2_prepare_step2.sh fore (then aft), start soloiv from the new
-    shell, and run:
+    Run ./2_prepare_step2.sh $CASE fore (then aft), start soloiv from the
+    new shell, and run:
     copy VEL to VG
     remove-aircraft-motion in VG
     copy VG to VR
     copy WIDTH to SW
     copy SQI to NCP
 
-Step 3: run:  ./3_run_navcorr.sh
+Step 3: run:  ./3_run_navcorr.sh $CASE
 EOF

@@ -44,14 +44,16 @@ hurricane flights, outbound or inbound legs are usually good.
 ```text
 tdr_navcorr/
 ├── README.md
-├── 1_prepare_swp.sh           # step 1: set up one period
-├── 2_prepare_step2.sh         # step 2/4: shell in fore/ or aft/ for solo
+├── 1_prepare_swp.sh           # step 1: set up one period (case)
+├── 2_prepare_step2.sh         # step 2/4: shell in fore/ or aft/ of a case for solo
 ├── 3_run_navcorr.sh           # step 3: one round of navigation correction
 ├── 4_select_cfac.sh           # step 5: choose and record the final cfac
+├── list_cases.sh              # all cases and where each one stands
+├── start_over.sh              # delete one case directory (asks first)
 ├── plot_cfac.py             # plot the cfac of all rounds (run by step 3)
-├── start_over.sh              # clear the working directories (asks first)
 ├── lib/common.sh            # helpers sourced by the scripts
-├── configs/                 # one config per period (time window, origin)
+├── lib/shell/               # startup files of the step-2 shell (prompt)
+├── configs/                 # one config per period (case name, time window, origin)
 │   └── 20241008I1_example.sh
 ├── params/
 │   ├── DATA_cns_template    # cns_eldo_cai settings (copied to DATA_cns_run)
@@ -62,14 +64,30 @@ tdr_navcorr/
 ├── cns_eldo_cai -> …
 │
 │   (working directories, not tracked by git)
-├── DATA_cns_run             # cns_eldo_cai input for the current period
-├── fore/                    # CfRadial sweep files, fore (e.g. N43RF-TM) + cfac.fore
-├── aft/                     # CfRadial sweep files, aft  (e.g. N43RF-TS) + cfac.aft
-├── swp/                     # links to all sweep files in fore/ and aft/
-├── cfradial/                # CfRadial files and ray text files (per round)
-├── corrections/             # cns_eldo_cai output (per round)
-└── archive/                 # results of every round
+└── cases/
+    ├── 20241008I1_test/     # one directory per case (CASE in its config)
+    │   ├── DATA_cns_run     # cns_eldo_cai input of this case
+    │   ├── fore/            # CfRadial sweep files, fore (e.g. N43RF-TM) + cfac.fore
+    │   ├── aft/             # CfRadial sweep files, aft  (e.g. N43RF-TS) + cfac.aft
+    │   ├── swp/             # links to all sweep files in fore/ and aft/
+    │   ├── cfradial/        # CfRadial files and ray text files (per round)
+    │   ├── corrections/     # cns_eldo_cai output (per round)
+    │   └── archive/         # results of every round
+    └── 20241008H1/          # another case, worked on side by side
 ```
+
+Each period is a *case*, named by `CASE` in its config, with its own directory
+`cases/<case>/`. `1_prepare_swp.sh` creates it; the other scripts take the case name
+as their first argument (`cases/<case>` also works, so tab completion can be used) and
+write only in that case's directory. Several cases can therefore be worked on side by
+side, for example two legs of a flight in two terminals, and the results of a case
+stay in its `archive/` until you delete the case. In the rest of this README, paths
+such as `fore/` or `archive/` are inside `cases/<case>/`.
+
+`cns_eldo_cai` keeps the directory names read from `DATA_cns_run` in 60 characters, so
+`DATA_cns_run` names them relative to the case directory (`./corrections`,
+`./cfradial`) and `3_run_navcorr.sh` runs `cns_eldo_cai` there. Do not change them to
+absolute paths.
 
 The sweep files are CfRadial (CfRadial1), one file per sweep, and live in `fore/` and `aft/`,
 where soloiv edits them. `swp/` holds symbolic links to them, so `3_run_navcorr.sh`
@@ -104,7 +122,7 @@ cp configs/20241008I1_example.sh configs/<case>.sh
 
 ```bash:configs/20241008I1_example.sh
 BASE_DIR="${HOME}/git/noaa_tdr"              # holds data/raw/TDR
-CASE="20241008I1_example"                    # name of the period
+CASE="20241008I1_example"                    # name of the case -> cases/<CASE>/
 RAW_DIRS=(                                   # Sigmet RAW files
     "${BASE_DIR}/data/raw/TDR/Milton/20241008I1/TM"
     "${BASE_DIR}/data/raw/TDR/Milton/20241008I1/TS"
@@ -121,25 +139,30 @@ Then run:
 ./1_prepare_swp.sh configs/<case>.sh
 ```
 
+`CASE` names the case directory, so it must be one directory name (letters, digits,
+`.`, `_`, `-`), and each period needs its own. For several legs of one flight, use
+names such as `20241008H1_leg1`, `20241008H1_leg2`.
+
 This script:
 
-1. selects the Sigmet RAW files whose file-name time falls in the window,
-2. converts them to CfRadial sweep files (`RadxConvert -cfradial`), and moves the fore
+1. creates the case directory `cases/<CASE>/`,
+2. selects the Sigmet RAW files whose file-name time falls in the window,
+3. converts them to CfRadial sweep files (`RadxConvert -cfradial`), and moves the fore
    sweeps to `fore/` and the aft sweeps to `aft/`,
-3. links all sweep files into `swp/`,
-4. writes `DATA_cns_run` from `params/DATA_cns_template`, filling in the number
+4. links all sweep files into `swp/`,
+5. writes `DATA_cns_run` from `params/DATA_cns_template`, filling in the number
    of files, the date, the time window and the origin,
-5. saves the config, the RadxConvert log and the versions of the tools in
+6. saves the config, the RadxConvert log and the versions of the tools in
    `archive/` (`config.sh`, `RadxConvert_swp.log`, `versions.txt`).
 
 A window may cross 0 UTC. `cns_eldo_cai` takes the times as HHMMSS of the start
 date and adds 240000 to rays after 0 UTC, so the stop time is written as
 HHMMSS + 240000 (23:55:00–00:05:00 becomes `235500 240500`).
 
-It refuses to run if `swp/`, `fore/`, `aft/` or `archive/` already holds a period (see
-[Starting a new period](#starting-a-new-period)).
+It refuses to run if the case is already set up (its `swp/`, `fore/`, `aft/` or
+`archive/` is not empty); see [Several cases](#several-cases).
 
-Check `DATA_cns_run` before going on. The retrieval switches and weights come from
+Check `cases/<case>/DATA_cns_run` before going on. The retrieval switches and weights come from
 the template and follow the guide; edit them here if this period needs something
 different.
 
@@ -148,8 +171,8 @@ different.
 Do this for both `fore/` and `aft/`. Set up the shell with:
 
 ```bash
-./2_prepare_step2.sh fore   # cd fore; export CFAC_FILES="N43RF-TM > cfac.fore"
-./2_prepare_step2.sh aft    # cd aft;  export CFAC_FILES="N43RF-TS > cfac.aft"
+./2_prepare_step2.sh <case> fore   # cd cases/<case>/fore; export CFAC_FILES="N43RF-TM > cfac.fore"
+./2_prepare_step2.sh <case> aft    # cd cases/<case>/aft;  export CFAC_FILES="N43RF-TS > cfac.aft"
 ```
 
 The radar name in `CFAC_FILES` (`N43RF-TM` above) is taken from the sweep file names
@@ -157,9 +180,15 @@ in `fore/` or `aft/` (`cfrad.<start>_to_<end>_<radar>_<scan>.nc`), so the same
 script works for N42RF and N43RF flights.
 
 A script cannot change the directory or the environment of the shell that runs it,
-so `2_prepare_step2.sh` opens a new shell in `fore/` or `aft/` with `CFAC_FILES`
-exported, and prints the commands below. Start solo from that shell, open the
-sweeps, and run these commands on all sweeps ("First Sweep" to "Last Sweep"):
+so `2_prepare_step2.sh` opens a new shell in `cases/<case>/fore/` or `aft/` with
+`CFAC_FILES` exported, and prints the commands below. The prompt of that shell starts
+with `[navcorr <case> fore]` (or `aft`), so that the shells of different cases are not
+mixed up. In zsh, the script points `ZDOTDIR` to a directory of its own in `$TMPDIR`
+whose startup files read yours and then add the tag (`lib/shell/zshenv`,
+`lib/shell/zshrc`); in bash it uses `--rcfile lib/shell/bashrc`. `CFAC_FILES` names
+`cfac.fore` relative to the directory, so each case's shell applies that case's cfac.
+Start solo from that shell, open the sweeps, and run these commands on all sweeps
+("First Sweep" to "Last Sweep"):
 
 ```text
 copy VEL to VG
@@ -170,7 +199,9 @@ copy SQI to NCP
 ```
 
 When you are done, type `exit`. `CFAC_FILES` goes away with that shell, and you are
-back in the directory you started from. Then do the same for the other radar.
+back in the directory you started from. Then do the same for the other radar. The
+script refuses to run inside a step-2 shell (`NAVCORR_CASE` set), so that shells are
+not nested.
 
 In round 1, `fore/cfac.fore` and `aft/cfac.aft` do not exist yet (`3_run_navcorr.sh`
 writes them). soloiv stops with `Unable to open cfac.fore` if `CFAC_FILES` names a
@@ -189,10 +220,11 @@ the fields `DBZ`, `VR`, `SW` and `NCP`.
 ### 3. Run one round of navigation correction
 
 ```bash
-./3_run_navcorr.sh
+./3_run_navcorr.sh <case>
 ```
 
-This script:
+This script works in `cases/<case>/` and takes `cns_eldo_cai`, `readnetcdf_DBZ_VR`,
+`params/` and `plot_cfac.py` from the tdr_navcorr directory. It:
 
 1. converts `swp/` to CfRadial in `cfradial/`, writing the cfac applied in soloiv
    for this round (the sum of the previous rounds, zero in round 1) to the
@@ -215,6 +247,7 @@ This script:
 6. runs `plot_cfac.py` to plot the corrections of every round so far
    (`archive/cfac.foreN`, top; `archive/cfac.aftN`, bottom) to
    `archive/cfac_convergence.png` and opens it, to check that they converge to zero.
+   The title starts with the case name.
    Below them, one panel per parameter shows the cumulative cfac after each round
    (`archive/cfac.*N_total_m`, fore and aft together), to check that the sums settle.
 
@@ -225,7 +258,7 @@ It also prints the corrections of this round for fore and aft.
 Below is an example of an output of `3_run_navcorr.sh`:
 
 ```text
-Round 10 corrections (archive/cfac.*10):
+Case 20241008I1_test, round 10 corrections (cases/20241008I1_test/archive/cfac.*10):
   fore: azimuth_corr           =   0.000 aft: azimuth_corr           =   0.000
   fore: elevation_corr         =   0.000 aft: elevation_corr         =   0.000
   fore: range_delay_corr       =   3.437 aft: range_delay_corr       =   3.436
@@ -242,8 +275,9 @@ Round 10 corrections (archive/cfac.*10):
   fore: drift_corr             =   0.000 aft: drift_corr             =   0.000
   fore: rot_angle_corr         =  -0.001 aft: rot_angle_corr         =  -0.004
   fore: tilt_corr              =   0.003 aft: tilt_corr              =   0.003
-  
-Cumulative cfac: archive/cfac.fore10_total_m, archive/cfac.aft10_total_m (m);
+
+Cumulative cfac (in cases/20241008I1_test/):
+  archive/cfac.fore10_total_m, archive/cfac.aft10_total_m (m);
   for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft.
 ```
 
@@ -253,7 +287,7 @@ Apply the cumulative cfac files in solo, then re-run the step 2 commands that
 rebuild `VR`. For the fore sweeps:
 
 ```bash
-./2_prepare_step2.sh fore
+./2_prepare_step2.sh <case> fore
 # start solo from the new shell; it should print "Opening cfac file: cfac.fore"
 ```
 
@@ -266,7 +300,7 @@ copy VG to VR
 Type `exit`, then do the same for the aft sweeps:
 
 ```bash
-./2_prepare_step2.sh aft
+./2_prepare_step2.sh <case> aft
 # start solo from the new shell; it should print "Opening cfac file: cfac.aft"
 ```
 
@@ -274,8 +308,8 @@ The script exports the right cfac file for each directory (`cfac.fore` in `fore/
 `cfac.aft` in `aft/`). Type `exit` when you are done, so that `CFAC_FILES` is not
 left set: otherwise solo looks for the cfac file wherever it is started.
 
-Then go back to step 3. The corrections should get smaller each round. **Stop when
-they are close to zero.**
+Then go back to step 3 (`./3_run_navcorr.sh <case>`). The corrections should get
+smaller each round. **Stop when they are close to zero.**
 
 ### 5. Choose the final cfac
 
@@ -286,8 +320,8 @@ always the last sum: the latest `fore/cfac.fore` and `aft/cfac.aft` have not bee
 tested by a round yet.
 
 ```bash
-./4_select_cfac.sh                   # table of all rounds
-./4_select_cfac.sh 9 "smallest corrections; round 10 agrees"
+./4_select_cfac.sh <case>            # table of all rounds
+./4_select_cfac.sh <case> 9 "smallest corrections; round 10 agrees"
 ```
 
 Without an argument the script prints one row per round: the largest correction of
@@ -301,15 +335,15 @@ the reason, the date and the table in `archive/selected/selection.txt` (one line
 choice in `archive/selected/history.txt`). Apply `archive/selected/cfac.*` to the rest
 of the flight.
 
-To adopt the latest sum, apply it in solo and run `./3_run_navcorr.sh` once more, so
-that it is tested as the next round.
+To adopt the latest sum, apply it in solo and run `./3_run_navcorr.sh <case>` once
+more, so that it is tested as the next round.
 
 ## Iterations and cumulative cfac
 
 Each round of `cns_eldo_cai` gives a *residual* correction relative to the cfac
 that was applied in solo before that round. As the guide describes, the cfac to
 apply in the next round is the sum of the residuals of all rounds so far.
-`3_run_navcorr.sh` does this addition:
+`3_run_navcorr.sh` does this addition (all paths in `cases/<case>/`):
 
 | File | Content |
 |---|---|
@@ -327,8 +361,8 @@ cfac before each round. To guard against double counting, `3_run_navcorr.sh` sto
 unless every sweep file in `fore/` and in `aft/` has changed since the previous round,
 and lists the files that have not (re-editing only one radar would add the same
 correction to the other radar's total twice). Use
-`./3_run_navcorr.sh --force` to skip this check, for example after changing only
-`DATA_cns_run`. Note that a forced re-run is still added to the total. If that is
+`./3_run_navcorr.sh <case> --force` to skip this check, for example after changing
+only `DATA_cns_run`. Note that a forced re-run is still added to the total. If that is
 not what you want, delete the last round's files from `archive/` first. The sums
 start from the previous round's `_total_m` in `archive/`, and the next run rewrites
 `fore/cfac.fore` and `aft/cfac.aft`.
@@ -380,21 +414,59 @@ soloiv checkout when the round runs, which is the one used for the solo step unl
 was rebuilt in between. A commit with uncommitted changes cannot be rebuilt exactly,
 so commit the tools before a run whose results you will publish.
 
-## Starting a new period
+## Several cases
 
-Save the results you need (the `archive/` directory, with the final cfac in
-`archive/selected/`), then clear the working directories:
+A new period does not touch the cases already there: give its config its own `CASE`
+and run step 1.
 
 ```bash
-cp -R archive path/to/results/<case>    # no trailing slash on archive
-./start_over.sh
-./1_prepare_swp.sh configs/<new_case>.sh
+cp configs/20241008I1_example.sh configs/20241008H1.sh   # set CASE, RAW_DIRS, window, origin
+./1_prepare_swp.sh configs/20241008H1.sh
+./list_cases.sh
 ```
 
-`start_over.sh` deletes everything in `swp/`, `fore/`, `aft/`, `archive/`,
-`corrections/` and `cfradial/` of the directory that holds it (wherever you run it
-from). It lists what it will delete, says how many rounds `archive/` holds, and
-deletes only if you type `yes`.
+```text
+case                   window (UTC)                   rounds final  next
+20241008H1             2024-10-08 …                        0     -  soloiv: fore aft
+20241008I1_test        2024-10-08 09:18:00-09:28:00       10     -  soloiv: fore aft
+```
+
+`list_cases.sh` prints, for each case, the time window of its config, the number of
+rounds, the round adopted with `4_select_cfac.sh`, and what is next: `soloiv: fore aft`
+lists the radars whose sweep files have not all changed since step 1 or the last round
+(the same test as `3_run_navcorr.sh`), and `3_run_navcorr` means both have.
+
+The scripts of different cases can run at the same time: each one writes only in its
+own case directory. Do not run two scripts on the *same* case at once.
+
+To redo a case from the start, delete it and set it up again:
+
+```bash
+cp -R cases/<case>/archive path/to/results/<case>   # if you need the rounds elsewhere
+./start_over.sh <case>
+./1_prepare_swp.sh configs/<case>.sh
+```
+
+`start_over.sh <case>` deletes `cases/<case>/` and nothing else, wherever you run it
+from. It lists what it will delete, says how many rounds `archive/` holds and whether a
+final cfac has been selected, and deletes only if you type `yes`.
+
+### Moving a period of the old layout into a case
+
+Before `cases/`, the working directories (`swp/`, `fore/`, `aft/`, `archive/`,
+`cfradial/`, `corrections/`, `DATA_cns_run`) were in the tdr_navcorr directory
+itself. The scripts warn if they are still there, and print the commands to move them
+into a case directory:
+
+```bash
+mkdir -p cases/<case>
+mv swp fore aft archive cfradial corrections DATA_cns_run cases/<case>/
+```
+
+Use `mv`, not `cp`: `3_run_navcorr.sh` compares the times of the sweep files with the
+last round, and `cp` (without `-p`) changes them. The links in `swp/` are relative
+(`../fore/…`), so they move with the files. The next `./3_run_navcorr.sh <case>`
+continues with the next round.
 
 ## Parameters
 
@@ -409,7 +481,8 @@ deletes only if you type `yes`.
   `cfradial/` (no date subdirectory).
 - `params/RadxConvert_cfradial_cfac0.params`: same, but also reads a cfac file
   (`params/cfac.zero` as written). `3_run_navcorr.sh` copies it to
-  `corrections/RadxConvert.params` with the path set to the cfac of the round
+  `cases/<case>/corrections/RadxConvert.params` with the (absolute) path set to the
+  cfac of the round
   (`params/cfac.zero` in round 1, `archive/cfac.foreN_total_m` /
   `archive/cfac.aftN_total_m` of the previous round after that). RadxConvert writes
   the values unchanged (m, deg) to the `*_correction` variables, which
@@ -430,7 +503,7 @@ deletes only if you type `yes`.
   the previous round.
 - **`readnetcdf_DBZ_VR` exits with status 0 on errors.** `3_run_navcorr.sh` checks
   instead that it wrote one text file per CfRadial file. If not, see
-  `cfradial/readnetcdf.log`.
+  `cases/<case>/cfradial/readnetcdf.log`.
 - **radarqc cannot replace solo yet.** Airborne-Radar-QC's Ruby interface
   (`radarqc`) has `setNavigationCorrections` and `removeAircraftMotion`, but its
   DORADE reader fails on Radx-written DORADE ("Seek Error").
@@ -443,11 +516,14 @@ deletes only if you type `yes`.
 | Message | Cause / fix |
 |---|---|
 | `Error: K field(s) missing in the sweep files:` | The solo step (step 2) has not been done on the files listed (all sweeps of both radars). |
-| `Error: readnetcdf_DBZ_VR wrote K of M text files` | See `cfradial/readnetcdf.log`. The program stops at the first missing variable it needs. |
-| `Error: K of M sweep files in fore/ (aft/) not changed since round N:` | The cfac of the previous round was not applied in solo to all sweeps of that radar. Apply it (`./2_prepare_step2.sh fore` or `aft`), or use `--force`. |
-| `Error: swp/ is not empty.` | A period is already set up. See [Starting a new period](#starting-a-new-period). |
+| `Error: readnetcdf_DBZ_VR wrote K of M text files` | See `cases/<case>/cfradial/readnetcdf.log`. The program stops at the first missing variable it needs. |
+| `Error: K of M sweep files in cases/<case>/fore/ (aft/) not changed since round N:` | The cfac of the previous round was not applied in solo to all sweeps of that radar. Apply it (`./2_prepare_step2.sh <case> fore` or `aft`), or use `--force`. |
+| `Error: case <case> is already set up` | `CASE` of the config names a case that exists. Give a new period its own `CASE`, or delete the case first (`./start_over.sh <case>`). See [Several cases](#several-cases). |
+| `Error: no case '<case>'` | No directory `cases/<case>/`. The message lists the cases there are; `./list_cases.sh` too. |
+| `Error: this is already the step-2 shell of …` | `2_prepare_step2.sh` was run inside a step-2 shell. Type `exit` first. |
+| `Warning: … holds working directories of the old layout` | See [Moving a period of the old layout into a case](#moving-a-period-of-the-old-layout-into-a-case). |
 | `Error: cannot get one radar name from the sweep file names` | `fore/` or `aft/` holds files of more than one radar, or names not in the form `cfrad.<start>_to_<end>_<radar>_<scan>.nc`. |
-| `cns_eldo_cai failed` | See `corrections/cns_eldo_cai.log`. Check the date, time window and origin in `DATA_cns_run`. |
+| `cns_eldo_cai failed` | See `cases/<case>/corrections/cns_eldo_cai.log`. Check the date, time window and origin in `cases/<case>/DATA_cns_run`. |
 
 ## Reference
 

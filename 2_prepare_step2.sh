@@ -3,49 +3,66 @@
 set -euo pipefail
 
 # ============================================================
-# Step 2: set up a shell for the solo step on fore/ or aft/
+# Step 2: set up a shell for the solo step on fore/ or aft/ of a case
 #
 # Usage:
 #   cd tdr_navcorr
-#   ./2_prepare_step2.sh fore     # fore radar (e.g. N43RF-TM)
-#   ./2_prepare_step2.sh aft      # aft radar  (e.g. N43RF-TS)
+#   ./2_prepare_step2.sh <case> fore     # fore radar (e.g. N43RF-TM)
+#   ./2_prepare_step2.sh <case> aft      # aft radar  (e.g. N43RF-TS)
 #
+# <case> is the name of the case (its directory cases/<case>/).
 # The radar name for CFAC_FILES is taken from the sweep file names in
 # fore/ or aft/, so the same script works for N42RF and N43RF.
 #
 # A script cannot change the directory or the environment of the
-# shell that runs it, so this script opens a new shell in fore/ or
-# aft/ with CFAC_FILES exported. Start solo from that shell. Type
-# `exit` when done: CFAC_FILES goes away with the shell, and you are
-# back in the directory you started from.
+# shell that runs it, so this script opens a new shell in
+# cases/<case>/fore/ or aft/ with CFAC_FILES exported. Its prompt
+# starts with [navcorr <case> fore] (zsh and bash; lib/shell/), so that
+# the shells of different cases are not mixed up. Start solo from that
+# shell. Type `exit` when done: CFAC_FILES goes away with the shell, and
+# you are back in the directory you started from.
 # ============================================================
 
 usage() {
-    echo "Usage: $0 fore|aft"
+    echo "Usage: $0 <case> fore|aft"
+    print_cases "$NAV_DIR"
     exit 1
 }
-
-if [[ $# -ne 1 ]]; then
-    usage
-fi
-
-case "$1" in
-    fore|aft) DIR="$1" ;;
-    *)        usage ;;
-esac
-CFAC="cfac.$DIR"
 
 NAV_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=lib/common.sh
 source "$NAV_DIR/lib/common.sh"
-cd "$NAV_DIR/$DIR"
+
+if [[ $# -ne 2 ]]; then
+    usage
+fi
+if [[ "$2" == fore || "$2" == aft ]]; then
+    CASE_ARG="$1"; DIR="$2"
+elif [[ "$1" == fore || "$1" == aft ]]; then
+    CASE_ARG="$2"; DIR="$1"
+else
+    usage
+fi
+CFAC="cfac.$DIR"
+
+# A shell opened by this script exports NAVCORR_CASE. Opening another one
+# inside it would leave you two `exit`s away from where you started.
+if [[ -n "${NAVCORR_CASE:-}" ]]; then
+    echo "Error: this is already the step-2 shell of $NAVCORR_CASE ${NAVCORR_SIDE:-}."
+    echo "  Type \`exit\` first, then run this script again."
+    exit 1
+fi
+
+resolve_case "$NAV_DIR" "$CASE_ARG" || exit 1
+warn_old_layout "$NAV_DIR"
+cd "$CASE_DIR/$DIR"
 
 # Radar name from the sweep file names (lib/common.sh). soloiv applies a
 # cfac only if a name in CFAC_FILES is part of the first 8 characters of
 # the radar name (instrument_name). If none matches, it applies no cfac
 # and says nothing, so the name must come from the files themselves.
 if ! ls cfrad.*.nc > /dev/null 2>&1; then
-    echo "Error: no sweep files in $DIR/. Run ./1_prepare_swp.sh first."
+    echo "Error: no sweep files in cases/$CASE/$DIR/. Run ./1_prepare_swp.sh first."
     exit 1
 fi
 radar="$(radar_name .)" || exit 1
@@ -73,14 +90,16 @@ fi
 
 cat <<EOF
 
-Initial navigation correction in solo, on all sweeps in $DIR/
+Initial navigation correction in solo, on all sweeps in $DIR/ of case $CASE
 (do this for both fore and aft):
 
+    case:       $CASE
     directory:  $PWD
     radar:      $RADAR (from the sweep file names)
     $CFAC_MSG
 
-1. start solo from this shell; $SOLO_MSG
+1. start solo from this shell (prompt starts with [navcorr $CASE $DIR]);
+   $SOLO_MSG
 2. open all sweeps in solo
 3. run these commands on all sweeps ("First Sweep" to "Last Sweep")
    (run first three commands after Round 1)
@@ -95,4 +114,35 @@ Initial navigation correction in solo, on all sweeps in $DIR/
 
 EOF
 
-exec "${SHELL:-/bin/bash}"
+# ------------------------------------------------------------
+# Open the shell, with the case and radar in its prompt
+# ------------------------------------------------------------
+export NAVCORR_CASE="$CASE" NAVCORR_SIDE="$DIR"
+shell="${SHELL:-/bin/bash}"
+case "${shell##*/}" in
+    zsh)
+        # zsh reads its startup files from $ZDOTDIR. Point it to a
+        # directory of our own, outside the repository (macOS /etc/zshrc
+        # may write there), whose .zshenv and .zshrc read yours and then
+        # add the case to the prompt (lib/shell/zshenv, lib/shell/zshrc).
+        zdotdir="${TMPDIR:-/tmp}"
+        zdotdir="${zdotdir%/}/tdr_navcorr_zsh.$(id -u)"
+        mkdir -p -m 700 "$zdotdir"
+        if [[ -L "$zdotdir" || ! -O "$zdotdir" ]]; then
+            echo "Error: $zdotdir is not a directory of yours; remove it."
+            exit 1
+        fi
+        cp "$NAV_DIR/lib/shell/zshenv" "$zdotdir/.zshenv"
+        cp "$NAV_DIR/lib/shell/zshrc" "$zdotdir/.zshrc"
+        export NAVCORR_USER_ZDOTDIR="${ZDOTDIR:-}"
+        export ZDOTDIR="$zdotdir"
+        exec "$shell" -i
+        ;;
+    bash)
+        exec "$shell" --rcfile "$NAV_DIR/lib/shell/bashrc" -i
+        ;;
+    *)
+        echo "(the prompt is not changed in ${shell##*/}; NAVCORR_CASE=$CASE is set)"
+        exec "$shell"
+        ;;
+esac
