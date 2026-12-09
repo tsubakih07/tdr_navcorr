@@ -2,7 +2,7 @@
 
 Navigation and pointing corrections (cfac) for the NOAA P-3 Tail Doppler Radar.
 Applies to tdr_navcorr with case directories (`cases/<case>/`, December 8, 2026) and later. Last
-updated December 8, 2026.
+updated December 9, 2026.
 
 > [!NOTE]
 > **Status.** The workflow has been tested on one calibration period so far (2024-10-08
@@ -55,6 +55,7 @@ several periods (for example two legs of a flight) can be worked on side by side
 
 | Step | Command | Where | What happens |
 |---|---|---|---|
+| 0 | `python 0_find_period.py <flight_dir>` | Terminal, then HawkEye or soloiv | Proposes candidate windows of straight-and-level flight with their config values; you look at their sweeps and choose one ([Section 4](#4-choose-a-calibration-period)). |
 | 1 | `./1_prepare_swp.sh configs/<case>.sh` | Terminal | Creates `cases/<case>/`, converts the Sigmet RAW files of the period to CfRadial sweep files, splits them into `fore/` and `aft/`, and writes `DATA_cns_run`. |
 | 2 | `./2_prepare_step2.sh <case> fore`, then `aft` | Terminal, then soloiv (by hand) | Rebuilds the ground-relative velocity `VR` in every sweep (and `SW`, `NCP` in round 1). |
 | 3 | `./3_run_navcorr.sh <case>` | Terminal | Runs one round of `cns_eldo_cai`, saves it, updates the cumulative cfac and plots all rounds. |
@@ -68,7 +69,11 @@ The whole procedure for one period, once the software is set up ([Section 3](#3-
 
 ```bash
 cd ~/git/tdr_navcorr
-cp configs/20241008I1_example.sh configs/<case>.sh   # then edit it (CASE="<case>", ...)
+# Choose the period: candidates and their config lines, then look at them in HawkEye
+~/miniconda3/envs/noaa_tdr/bin/python 0_find_period.py <flight_dir>   # periods/<flight>/
+HawkEye -f $(cat periods/<flight>/C1_fore.txt)
+
+cp configs/20241008I1_example.sh configs/<case>.sh   # then edit it (paste the config lines)
 ./1_prepare_swp.sh configs/<case>.sh                 # creates cases/<case>/
 
 # Round 1: rebuild VR in soloiv, fore and aft
@@ -136,6 +141,10 @@ copy VG to VR
   ```
 
 - **RadxConvert** (LROSE) and **ncdump** (netCDF) on your `PATH`.
+- **Python with numpy, netCDF4 and matplotlib** (cartopy optional, for coastlines) to find a
+  period with `0_find_period.py` ([Section 4](#4-choose-a-calibration-period)). The `noaa_tdr`
+  conda environment has them: run it as `~/miniconda3/envs/noaa_tdr/bin/python 0_find_period.py`.
+- **HawkEye** (LROSE), optional, to look at the candidate periods.
 - **Python with matplotlib** for the convergence plot. `3_run_navcorr.sh` uses `$PYTHON` if set,
   otherwise the first of `python3`, `python` and `~/miniconda3/envs/noaa_tdr/bin/python` that can
   import matplotlib. Without one it skips the plot.
@@ -159,17 +168,122 @@ ls -l readnetcdf_DBZ_VR cns_eldo_cai   # both should point to the built programs
 - In hurricane flights, inbound and outbound legs are usually good.
 - Cai et al. (2018) suggest legs of at least about 5 minutes, flown smoothly at about 3 km above
   ground or higher, because turbulence adds errors.
-- Note the start and end times (UTC) and the approximate latitude and longitude of the leg, for
-  example from the aircraft GPS data in the TDR RAW or CfRadial files.
 
 One period gives one pair of cfac files (fore and aft), which you then apply to the rest of the
 flight.
+
+Choosing the period takes two steps: `0_find_period.py` screens the whole flight against these
+conditions and proposes candidate windows with their config values (4.1), and you then look at
+the sweeps of the candidates in HawkEye or soloiv before you pick one (4.2). The script only
+measures what it can compute from the files; whether the surface echo really is clean, and
+whether the rain is light enough, is for you to judge in the sweeps.
+
+### 4.1 Find candidates with 0_find_period.py
+
+```bash
+cd ~/git/tdr_navcorr
+~/miniconda3/envs/noaa_tdr/bin/python 0_find_period.py ~/git/noaa_tdr/data/raw/TDR/Milton/20241008H1
+```
+
+The argument is the flight directory. The script reads the CfRadial sweep files of the whole
+flight in its `cfrad/TM/` and `cfrad/TS/` (any depth below), and uses the directory's `TM/` and
+`TS/` (Sigmet RAW) for `RAW_DIRS` in the config. It needs a python with numpy, netCDF4 and
+matplotlib (cartopy, if present, draws the coastlines); the `noaa_tdr` conda environment has
+them. Reading a flight of about 9000 sweeps takes about 15 s with 14 processes; the values are
+then cached in `periods/<flight>/sweeps.npz`, so later runs (for example with other limits) take
+a few seconds. If a flight has no CfRadial files yet, convert its RAW files first:
+
+```bash
+RadxConvert -cfradial -field DBZ -outdir <flight>/cfrad/TM -f <flight>/TM/*.RAW*   # and TS
+```
+
+The script tests every 10-minute window (one start per minute) against these conditions:
+
+| Condition | Default | Option | How it is measured |
+|---|---|---|---|
+| Straight | track change ≤ 5° | `--max-track` | Largest minus smallest `track` (direction over the ground). The heading may change more with the drift angle; it is printed for information. |
+| No turns, smooth | \|roll\| ≤ 5° | `--max-roll` | Largest \|`roll`\| of any ray. |
+| Level | altitude change ≤ 60 m | `--max-alt-change` | Largest minus smallest `altitude`. |
+| High enough | ≥ 2.0 km AGL | `--min-agl` | Lowest `altitude_agl`. Cai et al. (2018) suggest about 3 km or more. |
+| Surface echo | ≥ 0.5 | `--min-surface` | Fraction of the rays pointing 30° or more below the horizon whose strongest gate within 500 m of the expected surface range is ≥ 40 dBZ. |
+| Little rain | ≤ 0.3 | `--max-rain` | Fraction of the gates 1 km or more above the surface, within 15 km of the aircraft, with `DBZ` ≥ 20 dBZ. |
+| Both radars | gaps ≤ 30 s | `--max-gap` | Longest time without a fore (or aft) sweep. |
+
+The earth-relative elevation of each ray, which the surface and rain tests need, is computed
+from the rotation, tilt, roll and pitch (Lee et al. 1994); the `elevation` variable of these files
+holds the tilt. The windows that meet all conditions are ranked by a score (each value over its
+limit, summed, plus the roll spread over 1°; lower is better), and the best windows that do not
+overlap (5 at most, `--top`) become the candidates C1, C2, … Change `--window` for another window
+length.
+
+Output, in `periods/<flight>/` (not tracked by git):
+
+- **`candidates.png`** (Figure 4): the flight track with the candidates as thick lines (light
+  blue: every window that meets all conditions), a table of the candidates, and time series of
+  the altitude, heading and track, roll and pitch, the surface-echo and rain fractions, and the
+  reflectivity of the rays nearest nadir and zenith (a time-height section that shows the
+  surface echo near 0 km, the rain and the aircraft altitude).
+- **`candidates.txt`**, also printed: for each candidate the window, how long the conditions hold
+  around it, the value of each condition, the **config lines** (`CASE`, `RAW_DIRS`,
+  `START_TIME`, `END_TIME`, `LAT_ORIGIN`, `LON_ORIGIN`; the origin is the mean position in the
+  window), and the HawkEye commands of 4.2.
+- **`C<k>_fore.txt`, `C<k>_aft.txt`**: the sweep files of candidate k.
+
+![Candidate calibration periods for flight 20241008H1](img/find_period_20241008H1.png)
+
+*Figure 4. `candidates.png` for flight 20241008H1 (N42RF). Four windows (C1–C4) meet all
+conditions: the outbound leg at 4.5 km (C1) and three legs of the pattern at 2.5 km. The dips
+in altitude are the eye penetrations.*
+
+To test a window of your own, for example after shifting a candidate in 4.2, give its start:
+
+```bash
+~/miniconda3/envs/noaa_tdr/bin/python 0_find_period.py <flight_dir> --check "2024-10-08 09:18:00"
+```
+
+This prints the values of that window with `ok`/`FAIL` for each condition, and marks it dashed in
+the plot. For example, the window of the first test period (2024-10-08 09:18–09:28) fails
+three conditions: a turn of about 8° at 09:24 (roll down to −7°), and the start of a descent at
+09:27 (211 m within the window).
+
+### 4.2 Look at the candidates in HawkEye or soloiv
+
+Before you choose a candidate, look at its sweeps, fore and aft:
+
+- **The surface echo** is a strong, continuous line where the beam meets the surface, in every
+  sweep. Gaps, a weak or blurred surface, or strong echoes just above it make the surface fit
+  less reliable.
+- **Rain** between the aircraft and the surface is absent or light. Heavy rain weakens the
+  surface echo below it.
+- **No turns or altitude changes** that the 10-minute statistics missed, for example near the
+  ends of the window.
+- **The time and position** of the first and last sweeps match the window.
+
+**HawkEye.** `candidates.txt` gives the commands for each candidate:
+
+```bash
+HawkEye -f $(cat periods/20241008H1/C1_fore.txt)
+HawkEye -f $(cat periods/20241008H1/C1_aft.txt)
+```
+
+Step through the sweeps; HawkEye shows the time and the position (latitude, longitude, altitude)
+of the radar for the sweep on display.
+
+**soloiv.** soloiv shows the sweeps of a directory, so the simplest way is to set the candidate
+up as a case (Step 1) and open its `cases/<case>/fore/` and `aft/` in soloiv. The time is in the
+title of each frame; the position of the radar is in the **View** window (right-click in a frame,
+then View): `Radar Lat`, `Lon`, `Alt`. If the period turns out not to be good, delete the case
+with `./start_over.sh <case>` and try another candidate.
+
+If you shift the window, test it with `--check` (4.1) and put your times in the config. Then copy
+the config lines of the chosen window into `configs/<case>.sh` and go on with Step 1.
 
 ## 5. Step by step
 
 ### Step 1: Set up the period
 
-Copy the example config and edit it:
+Copy the example config and edit it, or paste the config lines of the candidate you chose in
+[Section 4](#4-choose-a-calibration-period):
 
 ```bash
 cp configs/20241008I1_example.sh configs/<case>.sh
@@ -547,6 +661,9 @@ fills it from `SQI`.
 
 | Message | Cause and fix |
 |---|---|
+| `Error: no CfRadial sweep files in <flight>/cfrad/TM or TS` (`0_find_period.py`) | The flight has no whole-flight CfRadial files yet. Convert its Sigmet RAW files with RadxConvert ([Section 4.1](#41-find-candidates-with-0_find_periodpy)). |
+| `No window meets all criteria` (`0_find_period.py`) | No 10-minute window passes every condition. The `FAIL` values of a window near a leg (`--check`) show which limit stops it; relax that one (`--max-track`, `--max-rain`, …) or try a shorter `--window`, and look at the result in HawkEye. |
+| `# Warning: no Sigmet RAW directory …` in the config lines | The flight directory has no `TM/` or `TS/` with the RAW files. Set `RAW_DIRS` in the config by hand. |
 | `Error: K field(s) missing in the sweep files:` | Step 2 has not been done on the files listed. Run it on all sweeps of both antennas. |
 | `Error: readnetcdf_DBZ_VR wrote K of M text files` | See `cases/<case>/cfradial/readnetcdf.log`; the program stops at the first missing variable. `No variable named eastward_wind found` means an older soloiv dropped the winds: rebuild soloiv. |
 | `Error: K of M sweep files in cases/<case>/fore/ (aft/) not changed since round N:` | The cfac of the previous round was not applied to all sweeps of that antenna. Apply it with `./2_prepare_step2.sh <case> fore` (or `aft`), or use `--force`. |

@@ -4,6 +4,8 @@ cns_eldo_cai
 # per-case data and results, cases/<CASE>/ (made by 1_prepare_swp.sh,
 # updated by 3_run_navcorr.sh)
 cases/
+# output of 0_find_period.py (plots, candidate lists, per-sweep cache)
+periods/
 # working directories of the old layout (before cases/)
 swp/
 fore/
@@ -16,3 +18,4 @@ DATA_cns_run
 *.nc
 data/
 data
+__pycache__/

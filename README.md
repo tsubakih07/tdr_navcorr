@@ -32,18 +32,22 @@ hurricane flights, outbound or inbound legs are usually good.
 
 - **RadxConvert** (LROSE) on `PATH`.
 - **ncdump** (netCDF) on `PATH`.
+- **Python with numpy, netCDF4 and matplotlib** (cartopy optional, for coastlines), to
+  find a period (`0_find_period.py`, run with `~/miniconda3/envs/noaa_tdr/bin/python`).
 - **Python with matplotlib**, for the convergence plot (`plot_cfac.py`).
   `3_run_navcorr.sh` uses `$PYTHON` if set, else the first of `python3`, `python`
   and `~/miniconda3/envs/noaa_tdr/bin/python` that imports matplotlib; without one
   it skips the plot.
 - **soloiv**, branch `fix/issue-25-editor-bugs` or later, to edit the CfRadial sweep
   files (see [Known issues](#known-issues)).
+- **HawkEye** (LROSE), optional, to look at the candidate periods (step 0).
 
 ## Directory layout
 
 ```text
 tdr_navcorr/
 ├── README.md
+├── 0_find_period.py           # step 0: candidate periods of a flight (plot + config lines)
 ├── 1_prepare_swp.sh           # step 1: set up one period (case)
 ├── 2_prepare_step2.sh         # step 2/4: shell in fore/ or aft/ of a case for solo
 ├── 3_run_navcorr.sh           # step 3: one round of navigation correction
@@ -64,6 +68,8 @@ tdr_navcorr/
 ├── cns_eldo_cai -> …
 │
 │   (working directories, not tracked by git)
+├── periods/
+│   └── 20241008H1/          # output of 0_find_period.py for one flight
 └── cases/
     ├── 20241008I1_test/     # one directory per case (CASE in its config)
     │   ├── DATA_cns_run     # cns_eldo_cai input of this case
@@ -110,10 +116,31 @@ apart from the sign of the tilt.
 
 ## Workflow
 
+### 0. Find a period
+
+`0_find_period.py` reads the whole-flight CfRadial sweep files of a flight (in
+`cfrad/TM/` and `cfrad/TS/` of the flight directory), finds the 10-minute windows of straight and level
+flight with a clear surface echo and little rain, and proposes up to five
+non-overlapping candidates:
+
+```bash
+~/miniconda3/envs/noaa_tdr/bin/python 0_find_period.py \
+    ~/git/noaa_tdr/data/raw/TDR/Milton/20241008H1      # -> periods/20241008H1/
+```
+
+It writes a plot of the flight with the candidates (`candidates.png`), a table with
+the config lines of each candidate (`candidates.txt`), and the sweep file lists
+`C<k>_fore.txt`, `C<k>_aft.txt`. The first run reads every sweep (about 15 s for 9000
+sweeps with 14 processes) and caches what it needs; later runs take a few seconds. The candidates are a starting point:
+look at their sweeps in HawkEye (`HawkEye -f $(cat periods/<flight>/C1_fore.txt)`) or
+soloiv before choosing one. `--check "YYYY-MM-DD HH:MM:SS"` evaluates a window you
+chose yourself. The criteria, options and the checks to do by eye are in
+[Section 4 of the user guide](docs/user_guide.md#4-choose-a-calibration-period).
+
 ### 1. Set up a period
 
 Copy the example config and set the time window and the approximate position of
-the period:
+the period (or paste the config lines of the candidate you chose in step 0):
 
 ```bash
 cd ~/git/tdr_navcorr
@@ -515,6 +542,8 @@ continues with the next round.
 
 | Message | Cause / fix |
 |---|---|
+| `Error: no CfRadial sweep files in <flight>/cfrad/TM or TS` | `0_find_period.py` needs the whole flight as CfRadial. Convert the Sigmet RAW files first (the message gives the command). |
+| `No window meets all criteria` | `0_find_period.py` found no window that passes every condition. Use `--check` on a window to see which limit fails, and relax it. |
 | `Error: K field(s) missing in the sweep files:` | The solo step (step 2) has not been done on the files listed (all sweeps of both radars). |
 | `Error: readnetcdf_DBZ_VR wrote K of M text files` | See `cases/<case>/cfradial/readnetcdf.log`. The program stops at the first missing variable it needs. |
 | `Error: K of M sweep files in cases/<case>/fore/ (aft/) not changed since round N:` | The cfac of the previous round was not applied in solo to all sweeps of that radar. Apply it (`./2_prepare_step2.sh <case> fore` or `aft`), or use `--force`. |
