@@ -109,6 +109,37 @@ stale_sweeps() {
     find "$1" -maxdepth 1 -name 'cfrad.*.nc' ! -newer "$2" | sort
 }
 
+# In-situ points per sweep
+# ------------------------
+# For each sweep, cns_eldo_cai keeps the gates it compares with the in-situ
+# wind (echo within 5 km of the aircraft on rays within 5.7 deg of
+# horizontal) in arrays of 500 per radar (vi_dhor, vi_vdop, vi_vinsitu in
+# cns_eldo_cai.f). It does not check the count: past 500 it writes over
+# other variables and the corrections are wrong, even with the in-situ
+# weight at 0. Its log gives the count of each sweep on the line
+#   -> dVINSITU_npts,swghts,mean,stdv :   <npts> ...
+# (see docs/why_period_matters.md).
+
+# insitu_overflow <cns_eldo_cai log> <limit>: prints
+#   <sweeps> <sweeps over limit> <largest count> <its time HH:MM:SS> <its radar>
+# (time and radar "-" when the log has no count)
+insitu_overflow() {
+    awk -v max="$2" '
+        $1 == "HHMMSS" { t = $3 }
+        $1 ~ /^RADAR\(aft=1,fore=2\)/ { r = ($NF == 1 ? "aft" : "fore") }
+        /-> dVINSITU_npts/ {
+            n++
+            if ($4 + 0 > max) over++
+            if (n == 1 || $4 + 0 > top) {
+                top = $4 + 0
+                tt = sprintf("%02d:%02d:%02d", int(t / 10000), int(t / 100) % 100, t % 100)
+                rr = r
+            }
+        }
+        END { printf "%d %d %d %s %s\n", n, over, top, (n ? tt : "-"), (n ? rr : "-") }
+    ' "$1"
+}
+
 # Units of the cfac files
 # -----------------------
 # cns_eldo_cai writes pressure_alt_corr (and radar_alt_corr) in m; the

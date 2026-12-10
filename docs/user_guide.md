@@ -6,10 +6,12 @@ updated December 9, 2026.
 
 > [!NOTE]
 > **Status.** The workflow has been tested on one flight so far, 20241008I1 (N43RF, Hurricane
-> Milton): the test period 09:18–09:28 UTC (case `20241008I1_test`) and candidate C3,
-> 09:39–09:49 UTC (case `20241008I1_C3`), which is the example in this guide. The sign change of
-> `drift_corr` ([Section 7.2](#72-sign-of-the-drift-correction)) has not yet been checked on
-> N42RF or on other flights.
+> Milton): candidate C1, 08:34–08:44 UTC (case `20241008I1_C1`), which is the example in this
+> guide, and the test period 09:18–09:28 UTC (case `20241008I1_test`). A period at 3.1 km,
+> 09:39–09:49 UTC (case `20241008I1_C3`), did not converge because of echo at flight level
+> ([why the choice of period matters](why_period_matters.md)). The sign change of `drift_corr`
+> ([Section 7.2](#72-sign-of-the-drift-correction)) has not yet been checked on N42RF or on
+> other flights.
 
 tdr_navcorr finds the navigation and pointing corrections (cfac files) for the fore and aft
 antennas of the NOAA P-3 Tail Doppler Radar (TDR) from a short straight-and-level flight
@@ -164,11 +166,15 @@ ls -l readnetcdf_DBZ_VR cns_eldo_cai   # both should point to the built programs
 
 - About **10 minutes of straight-and-level flight**.
 - Clear air, where the surface shows up clearly in reflectivity, is best. Light rain is still usable.
+- **No cloud or rain at flight level**, within 5 km of the aircraft. Such echo breaks
+  `cns_eldo_cai` ([why the choice of period matters](why_period_matters.md)).
+  `0_find_period.py` tests for it.
 - Over land the surface does not move, which is ideal. Flight over the ocean is still usable (but
   see [Section 10](#10-known-issues-and-open-questions)).
 - In hurricane flights, inbound and outbound legs are usually good.
 - Cai et al. (2018) suggest legs of at least about 5 minutes, flown smoothly at about 3 km above
-  ground or higher, because turbulence adds errors.
+  ground or higher, because turbulence adds errors. Inside a hurricane, 3 km is often still in
+  the cloud and rain: in flight 20241008I1 only the legs at 7 km were clear.
 
 One period gives one pair of cfac files (fore and aft), which you then apply to the rest of the
 flight.
@@ -190,13 +196,17 @@ The argument is the flight directory. The script reads the CfRadial sweep files 
 flight in its `cfrad/TM/` and `cfrad/TS/` (any depth below), and uses the directory's `TM/` and
 `TS/` (Sigmet RAW) for `RAW_DIRS` in the config. It needs a python with numpy, netCDF4 and
 matplotlib (cartopy, if present, draws the coastlines); the `noaa_tdr` conda environment has
-them. Reading a flight of about 9000 sweeps takes about 15 s with 14 processes; the values are
+them. Reading a flight of about 9000 sweeps takes about 20 s with 14 processes; the values are
 then cached in `periods/<flight>/sweeps.npz`, so later runs (for example with other limits) take
 a few seconds. If a flight has no CfRadial files yet, convert its RAW files first:
 
 ```bash
-RadxConvert -cfradial -field DBZ -outdir <flight>/cfrad/TM -f <flight>/TM/*.RAW*   # and TS
+RadxConvert -cfradial -field DBZ -field VEL -field WIDTH -field SQI \
+    -outdir <flight>/cfrad/TM -f <flight>/TM/*.RAW*   # and the same for TS
 ```
+
+All the tests use `DBZ`; the flight-level echo test also needs `SQI`, `WIDTH` and `VEL`. Without
+them, that test is skipped (`n/a`) and the script says so.
 
 The script tests every 10-minute window (one start per minute) against these conditions:
 
@@ -208,6 +218,7 @@ The script tests every 10-minute window (one start per minute) against these con
 | High enough | ≥ 2.0 km AGL | `--min-agl` | Lowest `altitude_agl`. Cai et al. (2018) suggest about 3 km or more. |
 | Surface echo | ≥ 0.5 | `--min-surface` | Fraction of the rays pointing 30° or more below the horizon whose strongest gate within 500 m of the expected surface range is ≥ 40 dBZ. |
 | Little rain | ≤ 0.3 | `--max-rain` | Fraction of the gates 1 km or more above the surface, within 15 km of the aircraft, with `DBZ` ≥ 20 dBZ. |
+| No echo at flight level | ≤ 500 points per sweep | `--max-insitu` | Largest count, in any sweep, of the gates that `cns_eldo_cai` keeps for its in-situ comparison: within 5 km of the aircraft, on rays within 5.7° of horizontal, with `DBZ` from −15 dBZ at 1 km (−1 dBZ at 5 km) to 60 dBZ, `SQI` ≥ 0.25, `WIDTH` ≤ 5 m/s and a `VEL`. `cns_eldo_cai` holds at most 500 per sweep ([why](why_period_matters.md)). |
 | Both radars | gaps ≤ 30 s | `--max-gap` | Longest time without a fore (or aft) sweep. |
 
 The earth-relative elevation of each ray, which the surface and rain tests need, is computed
@@ -221,7 +232,8 @@ Output, in `periods/<flight>/` (not tracked by git):
 
 - **`candidates.png`** (Figure 4): the flight track with the candidates as thick lines (light
   blue: every window that meets all conditions), a table of the candidates, and time series of
-  the altitude, heading and track, roll and pitch, the surface-echo and rain fractions, and the
+  the altitude, heading and track, roll and pitch, the surface-echo and rain fractions, the echo
+  at flight level (points per sweep, with the limit of 500), and the
   reflectivity of the rays nearest nadir and zenith (a time-height section that shows the
   surface echo near 0 km, the rain and the aircraft altitude).
 - **`candidates.txt`**, also printed: for each candidate the window, how long the conditions hold
@@ -232,10 +244,12 @@ Output, in `periods/<flight>/` (not tracked by git):
 
 ![Candidate calibration periods for flight 20241008I1](img/candidates.png)
 
-*Figure 4. `candidates.png` for flight 20241008I1 (N43RF). 34 of 329 windows meet all
-conditions, and five candidates do not overlap: two on the outbound leg at 7.1 km with no rain
-(C1, C2) and three legs at 2.5–3.1 km (C3–C5). C3, 09:39–09:49 UTC at 3.1 km, is the period
-of the examples in this guide (case `20241008I1_C3`).*
+*Figure 4. `candidates.png` for flight 20241008I1 (N43RF). 14 of 329 windows meet all
+conditions, all on the outbound leg at 7.1 km, and give two candidates: C1, 08:34–08:44 UTC, the
+period of the examples in this guide (case `20241008I1_C1`), and C2, 09:14–09:24 UTC. The legs
+at 2.5–3.1 km after 09:35 fail the flight-level echo test (second panel from the bottom): the
+aircraft flew in the storm's cloud and rain. Before that test was added, 34 windows passed,
+including three candidates on those legs.*
 
 To test a window of your own, for example after shifting a candidate in 4.2, give its start:
 
@@ -257,6 +271,9 @@ Before you choose a candidate, look at its sweeps, fore and aft:
   less reliable.
 - **Rain** between the aircraft and the surface is absent or light. Heavy rain weakens the
   surface echo below it.
+- **No echo near the aircraft**: none within 5 km on the rays pointing to the sides (near
+  horizontal), in any sweep. A few seconds of cloud are enough to break `cns_eldo_cai`
+  ([why the choice of period matters](why_period_matters.md)).
 - **No turns or altitude changes** that the 10-minute statistics missed, for example near the
   ends of the window.
 - **The time and position** of the first and last sweeps match the window.
@@ -264,8 +281,8 @@ Before you choose a candidate, look at its sweeps, fore and aft:
 **HawkEye.** `candidates.txt` gives the commands for each candidate:
 
 ```bash
-HawkEye -f $(cat periods/20241008I1/C3_fore.txt)
-HawkEye -f $(cat periods/20241008I1/C3_aft.txt)
+HawkEye -f $(cat periods/20241008I1/C1_fore.txt)
+HawkEye -f $(cat periods/20241008I1/C1_aft.txt)
 ```
 
 Step through the sweeps; HawkEye shows the time and the position (latitude, longitude, altitude)
@@ -291,24 +308,24 @@ Copy the example config and edit it, or paste the config lines of the candidate 
 cp configs/20241008I1_example.sh configs/<case>.sh
 ```
 
-For candidate C3 of flight 20241008I1 (Figure 4), the example of this guide:
+For candidate C1 of flight 20241008I1 (Figure 4), the example of this guide:
 
 ```bash
 BASE_DIR="${HOME}/git/tdr_navcorr"           # holds data/raw/TDR
-CASE="20241008I1_C3"                         # name of the case -> cases/<CASE>/
+CASE="20241008I1_C1"                         # name of the case -> cases/<CASE>/
 RAW_DIRS=(                                   # Sigmet RAW files
     "${BASE_DIR}/data/raw/TDR/Milton/20241008I1/TM"
     "${BASE_DIR}/data/raw/TDR/Milton/20241008I1/TS"
 )
-START_TIME="2024-10-08 09:39:00"             # UTC
-END_TIME="2024-10-08 09:49:00"
-LAT_ORIGIN="23.95"                           # approx. lat/lon of the period
-LON_ORIGIN="-89.12"
+START_TIME="2024-10-08 08:34:00"             # UTC
+END_TIME="2024-10-08 08:44:00"
+LAT_ORIGIN="26.58"                           # approx. lat/lon of the period
+LON_ORIGIN="-84.06"
 ```
 
 `CASE` names the case directory, so it must be a single directory name (letters, digits, `.`,
 `_`, `-`), and each period needs its own. For several legs of one flight, use names such as
-`20241008I1_C1` and `20241008I1_C3`. `TM` holds the fore antenna (tilt +20°) and `TS` the
+`20241008I1_C1` and `20241008I1_C2`. `TM` holds the fore antenna (tilt +20°) and `TS` the
 aft antenna (tilt −20°). Times are UTC in the form `YYYY-MM-DD hh:mm:ss`. Then run:
 
 ```bash
@@ -319,7 +336,7 @@ The script:
 
 1. creates the case directory `cases/<case>/`; all the paths below are inside it;
 2. selects the Sigmet RAW files whose file-name time falls in the window (for example
-   `3TM241008093902.RAW8L0R` is 2024-10-08 09:39:02 UTC);
+   `3TM241008083401.RAW8K5N` is 2024-10-08 08:34:01 UTC);
 3. converts them to CfRadial sweep files and moves the fore sweeps to `fore/` and the aft sweeps
    to `aft/`;
 4. links all sweep files into `swp/`;
@@ -386,7 +403,10 @@ The script works in `cases/<case>/` (all the paths below are inside it). In orde
    and checks that every file holds `DBZ`, `VR`, `SW` and `NCP`;
 3. runs `readnetcdf_DBZ_VR` and checks that it wrote one non-empty text file per CfRadial file
    (the program exits with status 0 even when it stops at an error);
-4. updates the number of files in `DATA_cns_run` and runs `cns_eldo_cai`;
+4. updates the number of files in `DATA_cns_run`, runs `cns_eldo_cai`, and stops if any sweep
+   had more than 500 in-situ points, which `cns_eldo_cai` cannot hold
+   ([why the choice of period matters](why_period_matters.md)). Nothing of the round is saved
+   then. For a `cns_eldo_cai` built with larger arrays, set `CNS_INSITU_MAX` to their size;
 5. saves the round in `archive/` (with the sign of `drift_corr` flipped for soloiv;
    [Section 7.2](#72-sign-of-the-drift-correction)), adds it to the cumulative cfac, writes
    `fore/cfac.fore` and `aft/cfac.aft` for soloiv, keeps the rest of the `cns_eldo_cai` output in
@@ -399,33 +419,35 @@ found in each round, which should fall toward zero. The lower panels show the cu
 after each round, which should settle. Angles are in degrees; range delay and altitude are in
 metres.
 
-![Convergence plot of the cfac corrections over eleven rounds, fore and aft, with the cumulative cfac below](img/cfac_convergence.png)
+![Convergence plot of the cfac corrections over ten rounds, fore and aft, with the cumulative cfac below](img/cfac_convergence.png)
 
-*Figure 3. Convergence plot (`archive/cfac_convergence.png`) for case `20241008I1_C3`,
-2024-10-08 09:39–09:49 UTC (flight 20241008I1, N43RF, Hurricane Milton), 11 rounds. The range
-delay and altitude corrections fall from −163 to −173 m and −126 m in round 1 to about 1–3 m in
-round 4, then swing between −12 and +14 m. The drift correction stays below 0.01° from round 4
-on and its sum settles at 0.244°. The rotation-angle correction of the fore antenna stays at
-+0.04 to +0.07° in every round from round 4 on, so its sum keeps growing (0.838° after
-round 11).*
+*Figure 3. Convergence plot (`archive/cfac_convergence.png`) for case `20241008I1_C1`,
+2024-10-08 08:34–08:44 UTC (flight 20241008I1, N43RF, Hurricane Milton), 10 rounds. Round 1
+finds almost all of the range delay (−164 m fore, −130 m aft) and altitude (−103 m)
+corrections. Round 2 changes them by 4–7 m and the angles by less than 0.01°. From round 3 on,
+every correction is below 1 m and 0.01° (gray band), and the sums stay put: range delay
+−159.2 m fore and −123.9 m aft, altitude −99.0 m, tilt 0.030° fore and 0.325° aft, rotation
+angle 0.149° and 0.088°, drift 0.198°, pitch −0.057°.*
 
-The script also prints the corrections of the round, fore and aft side by side. Excerpt from
-round 11 of case `20241008I1_C3` (`...` stands for lines that are 0.000):
+After `cns_eldo_cai`, the script prints the largest number of in-situ points in a sweep
+(`in-situ points per sweep: at most 40 (limit 500)` in round 2 of this case); see item 4 above.
+At the end it prints the corrections of the round, fore and aft side by side. Excerpt from
+round 2 of case `20241008I1_C1` (`...` stands for lines that are 0.000):
 
 ```text
-Case 20241008I1_C3, round 11 corrections (cases/20241008I1_C3/archive/cfac.*11):
+Case 20241008I1_C1, round 2 corrections (cases/20241008I1_C1/archive/cfac.*2):
   ...
-  fore: range_delay_corr       =  -2.916 aft: range_delay_corr       =  -4.702
+  fore: range_delay_corr       =   5.469 aft: range_delay_corr       =   6.608
   ...
-  fore: pressure_alt_corr      =  -2.891 aft: pressure_alt_corr      =  -2.891
+  fore: pressure_alt_corr      =   4.469 aft: pressure_alt_corr      =   4.469
   ...
-  fore: pitch_corr             =   0.029 aft: pitch_corr             =   0.029
-  fore: drift_corr             =   0.000 aft: drift_corr             =   0.000
-  fore: rot_angle_corr         =   0.040 aft: rot_angle_corr         =   0.026
-  fore: tilt_corr              =  -0.026 aft: tilt_corr              =  -0.017
+  fore: pitch_corr             =  -0.009 aft: pitch_corr             =  -0.009
+  fore: drift_corr             =   0.001 aft: drift_corr             =   0.001
+  fore: rot_angle_corr         =   0.003 aft: rot_angle_corr         =   0.003
+  fore: tilt_corr              =   0.008 aft: tilt_corr              =   0.006
 
-Cumulative cfac (in cases/20241008I1_C3/):
-  archive/cfac.fore11_total_m, archive/cfac.aft11_total_m (m);
+Cumulative cfac (in cases/20241008I1_C1/):
+  archive/cfac.fore2_total_m, archive/cfac.aft2_total_m (m);
   for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft.
 ```
 
@@ -454,10 +476,11 @@ Cumulative cfac (in cases/20241008I1_C3/):
 > any sweep file in `fore/` or `aft/` has not changed since the previous round.
 
 **When to stop.** Stop when the corrections of a round are close to zero and the cumulative
-values in the lower panels have settled. In case `20241008I1_C3` the largest angle correction
-fell to about 0.05° by round 6 and stayed near it (0.112° in round 9, 0.040° in round 11), while
-the range-delay and altitude corrections kept moving by 3–14 m from round to round. There is no
-fixed threshold yet
+values in the lower panels have settled. In case `20241008I1_C1` the angle corrections fell
+below 0.01° in round 2 and the range-delay and altitude corrections below 1 m in round 3; from
+round 4 on, all stayed below 0.1 m and 0.001°. A period that keeps moving by several metres or
+by 0.05° from round to round is suspect: check it for echo at flight level
+([why the choice of period matters](why_period_matters.md)). There is no fixed threshold yet
 ([Section 10](#10-known-issues-and-open-questions)).
 
 ### Step 5: Choose the final cfac
@@ -479,29 +502,28 @@ This prints one row per round:
   misfits that `cns_eldo_cai` found with the applied cfac;
 - `*`: the smallest value in each column. The choice is yours.
 
-Example for case `20241008I1_C3`:
+Example for case `20241008I1_C1`:
 
 ```text
 round  cfac applied                angle  range_delay       alt  dZsurf_sd  VDOPsurf_sd
                                    (deg)          (m)       (m)        (m)        (m/s)
-    1  zero                       0.260      172.651   125.655    221.706        1.271
-    2  round 1                    0.189       41.110    29.718    216.152*       1.135
-    3  sum of rounds 1-2          0.115       30.858    21.321    217.860        1.138
-    4  sum of rounds 1-3          0.074        3.281*    1.034*   218.798        1.129
-    5  sum of rounds 1-4          0.070       10.582     4.674    219.770        1.128*
-    6  sum of rounds 1-5          0.055        6.423     3.238    219.215        1.130
-    7  sum of rounds 1-6          0.053       13.506     8.759    219.747        1.129
-    8  sum of rounds 1-7          0.050        8.222     4.869    219.941        1.132
-    9  sum of rounds 1-8          0.112        6.421     4.578    219.769        1.139
-   10  sum of rounds 1-9          0.047       11.521     7.617    221.728        1.138
-   11  sum of rounds 1-10         0.040*       4.702     2.891    223.354        1.144
+    1  zero                       0.319      163.974   103.010    142.356        1.533
+    2  round 1                    0.009        6.608     4.469    133.598*       1.438*
+    3  sum of rounds 1-2          0.003        0.661     0.513    133.892        1.438*
+    4  sum of rounds 1-3          0.000*       0.043     0.090    133.895        1.438*
+    5  sum of rounds 1-4          0.000*       0.054     0.007*   133.894        1.438*
+    6  sum of rounds 1-5          0.000*       0.032*    0.016    133.893        1.438*
+    7  sum of rounds 1-6          0.000*       0.054     0.007*   133.894        1.438*
+    8  sum of rounds 1-7          0.000*       0.032*    0.016    133.893        1.438*
+    9  sum of rounds 1-8          0.000*       0.084     0.016    133.894        1.438*
+   10  sum of rounds 1-9          0.000*       0.054     0.007*   133.894        1.438*
 ```
 
-Here no round is smallest in every column: round 4 has the smallest range-delay and altitude
-corrections, round 11 the smallest angle correction. To record a choice, for example:
+From round 4 on, every round is within 0.1 m and 0.001°, so the sums of rounds 1–3 and later
+differ by less than that. No round is smallest in every column. To record a choice, for example:
 
 ```bash
-./4_select_cfac.sh 20241008I1_C3 11 "smallest angle correction; range delay and altitude within 5 m"
+./4_select_cfac.sh 20241008I1_C1 4 "first round with all corrections below 0.1 m and 0.001 deg"
 ```
 
 This writes the cfac tested in that round, in DORADE units (altitude terms in km), to
@@ -524,8 +546,8 @@ A new period does not disturb the cases already there. Give its config its own `
 Step 1:
 
 ```bash
-cp configs/20241008I1_example.sh configs/20241008I1_C1.sh   # paste the config lines of C1
-./1_prepare_swp.sh configs/20241008I1_C1.sh
+cp configs/20241008I1_example.sh configs/20241008I1_C2.sh   # paste the config lines of C2
+./1_prepare_swp.sh configs/20241008I1_C2.sh
 ```
 
 Then work on each case with its own name, in any order: for example, rebuild `VR` for one case
@@ -541,7 +563,7 @@ To see where each case stands:
 
 ```text
 case                   window (UTC)                   rounds final  next
-20241008I1_C1          2024-10-08 08:34:00-08:44:00        0     -  soloiv: fore aft
+20241008I1_C1          2024-10-08 08:34:00-08:44:00       10     -  soloiv: fore aft
 20241008I1_C3          2024-10-08 09:39:00-09:49:00       11     -  soloiv: fore aft
 20241008I1_test        2024-10-08 09:18:00-09:28:00       10     -  soloiv: fore aft
 ```
@@ -688,6 +710,7 @@ fills it from `SQI`.
 |---|---|
 | `Error: no CfRadial sweep files in <flight>/cfrad/TM or TS` (`0_find_period.py`) | The flight has no whole-flight CfRadial files yet. Convert its Sigmet RAW files with RadxConvert ([Section 4.1](#41-find-candidates-with-0_find_periodpy)). |
 | `No window meets all criteria` (`0_find_period.py`) | No 10-minute window passes every condition. The `FAIL` values of a window near a leg (`--check`) show which limit stops it; relax that one (`--max-track`, `--max-rain`, …) or try a shorter `--window`, and look at the result in HawkEye. |
+| `Warning: K of M sweep files have no SQI, WIDTH or VEL` (`0_find_period.py`) | The CfRadial files of the flight were converted with `DBZ` only, so the flight-level echo is not tested (`n/a`). Convert them again with the fields of [Section 4.1](#41-find-candidates-with-0_find_periodpy) and run with `--refresh`. |
 | `# Warning: no Sigmet RAW directory …` in the config lines | The flight directory has no `TM/` or `TS/` with the RAW files. Set `RAW_DIRS` in the config by hand. |
 | `Error: K field(s) missing in the sweep files:` | Step 2 has not been done on the files listed. Run it on all sweeps of both antennas. |
 | `Error: readnetcdf_DBZ_VR wrote K of M text files` | See `cases/<case>/cfradial/readnetcdf.log`; the program stops at the first missing variable. `No variable named eastward_wind found` means an older soloiv dropped the winds: rebuild soloiv. |
@@ -699,6 +722,7 @@ fills it from `SQI`.
 | `Error: cannot get one radar name from the sweep file names` | `fore/` or `aft/` holds files of more than one radar, or names not in the form `cfrad.<start>_to_<end>_<radar>_<scan>.nc`. |
 | `Error: no raw files between …` | Check `RAW_DIRS` and the window (UTC). Files are selected by the time in the Sigmet file name. |
 | `Error: cns_eldo_cai failed` | See `cases/<case>/corrections/cns_eldo_cai.log`. Check the date, time window and origin in `cases/<case>/DATA_cns_run`. |
+| `Error: in K of M sweeps, cns_eldo_cai found more than 500 in-situ points` | The period has cloud or rain within 5 km of the aircraft, at flight level. `cns_eldo_cai` overflows its arrays and its corrections are wrong; nothing was saved. Choose a period in clear air, or shift the window around the sweeps with echo ([why the choice of period matters](why_period_matters.md)). |
 | soloiv: `Unable to open cfac.fore` | `CFAC_FILES` names a file that is not there. Start soloiv from the shell that `2_prepare_solo_edit.sh` opens. |
 | soloiv does not print `Opening cfac file` (round 2 on) | The radar name in `CFAC_FILES` does not match the files, so no cfac was applied. Quit soloiv and check the name. |
 | `Warning: no python with matplotlib found` | Set `PYTHON=/path/to/python`. The round itself was saved. |
@@ -707,6 +731,10 @@ fills it from `SQI`.
 
 ### Known issues
 
+- **Echo at flight level breaks `cns_eldo_cai`.** It keeps at most 500 in-situ points per sweep
+  and does not check the count; past that, its corrections are wrong. `0_find_period.py` rejects
+  such windows and `3_run_navcorr.sh` stops when this happens. See
+  [why the choice of period matters](why_period_matters.md).
 - **radarqc cannot replace soloiv yet.** Airborne-Radar-QC's Ruby interface (`radarqc`) has
   `setNavigationCorrections` and `removeAircraftMotion`, but its DORADE reader fails on
   Radx-written DORADE ("Seek Error").
@@ -721,15 +749,17 @@ fills it from `SQI`.
   but the sea surface moves, especially in a hurricane. Cai et al. (2018) recommend dropping that
   condition over the ocean and using the surface height together with the in-situ wind instead
   (weights 1, 0, 1). Before switching, look at the in-situ comparison in `cns_eldo_caiN.log`
-  (`dVINSITU`): in round 11 of case `20241008I1_C3`, the mean difference per sweep was −6.6 to
-  −0.2 m/s fore and −1.5 to +3.8 m/s aft. Why the two antennas differ should be understood
-  first.
+  (`dVINSITU`): in round 10 of case `20241008I1_C1`, the mean difference per sweep was +6.8 to
+  +16.0 m/s fore and −14.7 to −5.4 m/s aft, from about 25 points per sweep. Why the two
+  antennas differ, in opposite directions, should be understood first.
 - **When to stop.** There is no fixed threshold for "close to zero". Record your reason with
   `4_select_cfac.sh` so that choices can be compared across periods.
-- **Large first-round corrections.** In case `20241008I1_C3` the range delay (about −173 m fore,
-  −163 m aft) and the aircraft altitude (about −126 m) took most of their value after 11 rounds
-  (−203 m, −213 m and −162 m) in round 1. Whether the `altitude` variable is pressure or GPS altitude matters for these terms;
-  comparing `altitude` with `altitude_agl` over the ocean would tell.
+- **Large first-round corrections.** In case `20241008I1_C1` the range delay (−164 m fore,
+  −130 m aft) and the aircraft altitude (−103 m) took almost all of their value after 10 rounds
+  (−159 m, −124 m and −99 m) in round 1. Whether the `altitude` variable is pressure or GPS
+  altitude matters for these terms; comparing `altitude` with `altitude_agl` over the ocean would
+  tell. A period at 3.1 km of the same flight, run with larger arrays in `cns_eldo_cai`, gave
+  about 100 m more ([why the choice of period matters](why_period_matters.md#still-open)).
 
 ## 11. References
 

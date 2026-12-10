@@ -21,6 +21,9 @@ set -euo pipefail
 #      written to the *_correction variables
 #   2. readnetcdf_DBZ_VR -> cfradial/N.txt
 #   3. cns_eldo_cai DATA_cns_run -> corrections/cfac.aft, cfac.fore
+#      Stop if a sweep has more in-situ points than cns_eldo_cai can hold
+#      (500, or $CNS_INSITU_MAX for a build with larger arrays): its
+#      corrections are then wrong (docs/why_period_matters.md)
 #   4. archive/cfac.aftN, cfac.foreN   (this round's values, drift_corr
 #                                       sign flipped for soloiv)
 #      archive/cfac.*N_total_m         (sum of all rounds so far,
@@ -222,6 +225,36 @@ echo "Running cns_eldo_cai..."
     echo "Error: cns_eldo_cai failed, see cases/$CASE/corrections/cns_eldo_cai.log"
     exit 1
 }
+
+# Past 500 in-situ points in a sweep, cns_eldo_cai overwrites its own
+# variables and its corrections are wrong (lib/common.sh,
+# insitu_overflow). Stop before this round is archived or added to the
+# sums. CNS_INSITU_MAX: the array size of a cns_eldo_cai rebuilt with
+# larger arrays.
+INSITU_MAX="${CNS_INSITU_MAX:-500}"
+if [[ ! "$INSITU_MAX" =~ ^[0-9]+$ ]]; then
+    echo "Error: CNS_INSITU_MAX must be a whole number (got '$INSITU_MAX')."
+    exit 1
+fi
+read -r n_sweeps n_over n_top t_top r_top \
+    <<< "$(insitu_overflow corrections/cns_eldo_cai.log "$INSITU_MAX")"
+if [[ $n_sweeps -eq 0 ]]; then
+    echo "Warning: no dVINSITU_npts lines in corrections/cns_eldo_cai.log;"
+    echo "  could not check the in-situ point counts."
+elif [[ $n_over -gt 0 ]]; then
+    echo "Error: in $n_over of $n_sweeps sweeps, cns_eldo_cai found more than $INSITU_MAX"
+    echo "  in-situ points (largest: $n_top, $r_top sweep at $t_top UTC)."
+    echo "  It keeps only $INSITU_MAX per sweep; past that it overwrites its own variables,"
+    echo "  so the corrections of this round are wrong."
+    echo "  Nothing was archived for round $N."
+    echo "  These points are echoes within 5 km of the aircraft, at flight level."
+    echo "  Choose a period flown in clear air (docs/why_period_matters.md), or use"
+    echo "  a cns_eldo_cai built with larger arrays and set CNS_INSITU_MAX to their size."
+    echo "  Log: cases/$CASE/corrections/cns_eldo_cai.log"
+    exit 1
+else
+    echo "  in-situ points per sweep: at most $n_top (limit $INSITU_MAX)"
+fi
 
 # ------------------------------------------------------------
 # 4. Archive this round and update the cumulative cfac files

@@ -16,13 +16,18 @@ conditions of a calibration period (docs/user_guide.md, section 4):
                   where the beam meets the surface)
     little rain   at most 30% of the gates 1 km or more above the surface,
                   within 15 km, reach 20 dBZ
+    no echo at    no sweep with more than 500 gates with echo within 5 km
+    flight level  of the aircraft on near-horizontal rays: the in-situ
+                  points of cns_eldo_cai, which holds at most 500 per sweep
+                  and gets its corrections wrong past that
+                  (docs/why_period_matters.md)
     both radars   no gap longer than 30 s in the fore or the aft sweeps
 
 It ranks the windows that meet all of them by a score (each value over its
 limit, summed: track change, altitude change, rain, missing surface echo,
-and roll spread over 1 deg; lower is better), keeps the best windows that do
-not overlap, draws them on the flight track and the time series, and prints
-the config values (configs/<case>.sh) for each.
+flight-level echo, and roll spread over 1 deg; lower is better), keeps the
+best windows that do not overlap, draws them on the flight track and the
+time series, and prints the config values (configs/<case>.sh) for each.
 
 The candidates are a starting point, not a decision: look at the sweeps of a
 candidate in HawkEye or soloiv before you use it (docs/user_guide.md,
@@ -35,6 +40,8 @@ Usage:
     <flight_dir>  a flight directory of the noaa_tdr data, e.g.
                   ~/git/noaa_tdr/data/raw/TDR/Milton/20241008H1, with
                   cfrad/TM/ and cfrad/TS/  CfRadial sweep files (any depth)
+                                           with DBZ, and SQI, WIDTH and VEL
+                                           for the flight-level echo
                   TM/ and TS/              Sigmet RAW files (for RAW_DIRS)
     --check START tests the window that starts at START (UTC) as well, and
                   marks it in the plot (dashed)
@@ -61,7 +68,7 @@ from pathlib import Path
 import numpy as np
 
 NAV_DIR = Path(__file__).resolve().parent
-CACHE_VERSION = 3
+CACHE_VERSION = 4
 
 # Curtain: time-height section of DBZ from the rays nearest nadir and zenith
 H_BOT, H_TOP, H_STEP = -0.5e3, 12.0e3, 100.0  # m (MSL)
@@ -76,6 +83,20 @@ SURF_DBZ = 40.0          # dBZ: a clear surface echo
 RAIN_MIN_HAGL = 1000.0           # m
 RAIN_RANGE = (1000.0, 15000.0)   # m
 RAIN_DBZ = 20.0                  # dBZ
+# Echo at flight level: the gates that cns_eldo_cai keeps for its in-situ
+# comparison, with its tests (cns_eldo_cai.f and params/DATA_cns_template):
+# past the first INSITU_SKIP gates, within INSITU_RANGE of the aircraft, on
+# rays with |sin(elevation)| < INSITU_SIN_EL; ref_min(d) <= DBZ <= 60 dBZ
+# with ref_min = INSITU_REF10 + 20 log10(d / 10 km); NCP (here SQI) >= 0.25;
+# SW (WIDTH) <= 5 m/s; VEL not 0. cns_eldo_cai holds at most 500 per sweep
+# (docs/why_period_matters.md). These counts match the dVINSITU_npts of its
+# logs within a few points.
+INSITU_SKIP = 5                  # gates (GATES TO DISMISS: 1 2 3 4 5)
+INSITU_RANGE = 5000.0            # m (dmax_insitu)
+INSITU_SIN_EL = 0.1              # (selhinsitu_max)
+INSITU_REF10, INSITU_REF_MAX = 5.0, 60.0   # dBZ (REF_min at 10 km, REF_max)
+INSITU_NCP_MIN, INSITU_SW_MAX = 0.25, 5.0  # (xncp_min, sw_max)
+INSITU_FIELDS = ("SQI", "WIDTH", "VEL")
 
 
 # ----------------------------------------------------------------------
@@ -123,6 +144,7 @@ def read_sweep(path):
                  ("latitude", "longitude", "altitude", "altitude_agl",
                   "heading", "roll", "pitch", "drift", "track", "rotation", "tilt")}
             dbz = read(ds, "DBZ", np.float32)
+            q = {v: read(ds, v, np.float32) for v in INSITU_FIELDS if v in ds.variables}
     except Exception as exc:  # noqa: BLE001 - report and skip the file
         print(f"Warning: skipped {path}: {exc}", file=sys.stderr)
         return None
@@ -159,6 +181,19 @@ def read_sweep(path):
             np.maximum.at(prof, k[ok], dbz[i, ok])
     prof[~np.isfinite(prof)] = np.nan
 
+    # echo at flight level: the in-situ points of cns_eldo_cai (-1: a field
+    # is missing)
+    n_insitu = -1
+    if len(q) == len(INSITU_FIELDS):
+        rays = np.abs(sin_el) < INSITU_SIN_EL
+        gates = (np.arange(r.size) >= INSITU_SKIP) & (r > 0) & (r <= INSITU_RANGE)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            ref_min = INSITU_REF10 + 20.0 * np.log10(r / 10000.0)
+            ok = ((dbz >= ref_min) & (dbz <= INSITU_REF_MAX)
+                  & (q["SQI"] >= INSITU_NCP_MIN) & (q["WIDTH"] <= INSITU_SW_MAX)
+                  & np.isfinite(q["VEL"]) & (q["VEL"] != 0))
+        n_insitu = int((ok & rays[:, None] & gates[None, :]).sum())
+
     name = os.path.basename(path)
     m = re.search(r"_([A-Z0-9]+)-(TM|TS)_", name)
     return {
@@ -176,13 +211,14 @@ def read_sweep(path):
         "n_down": int(peaks.size), "n_surf": int((peaks >= SURF_DBZ).sum()),
         "surf_offset": float(np.median(offsets)) if offsets else np.nan,
         "n_above": int(above.sum()), "n_rain": int((above & (dbz >= RAIN_DBZ)).sum()),
+        "n_insitu": n_insitu,
         "profile": prof,
     }
 
 
 SCALARS = ("side", "t0", "t1", "lat", "lon", "alt", "agl", "heading", "track", "roll",
            "roll_absmax", "pitch", "n_down", "n_surf", "surf_offset",
-           "n_above", "n_rain")
+           "n_above", "n_rain", "n_insitu")
 
 
 def find_sweep_files(flight_dir):
@@ -194,13 +230,16 @@ def find_sweep_files(flight_dir):
     return files
 
 
+RADX_FIELDS = "-field DBZ -field VEL -field WIDTH -field SQI"
+
+
 def load_sweeps(flight_dir, cache, refresh, jobs):
     """Per-sweep table of the flight, from the cache if it is current."""
     files = find_sweep_files(flight_dir)
     if not files:
         sys.exit(f"Error: no CfRadial sweep files in {flight_dir}/cfrad/TM or TS.\n"
                  "Convert the Sigmet RAW files of the flight first, e.g.\n"
-                 f"  RadxConvert -cfradial -field DBZ -outdir {flight_dir}/cfrad/TM "
+                 f"  RadxConvert -cfradial {RADX_FIELDS} -outdir {flight_dir}/cfrad/TM "
                  f"-f {flight_dir}/TM/*.RAW*\n  (and the same for TS)")
     signature = np.array([CACHE_VERSION, len(files), files[0], files[-1]], dtype=object)
     if cache.is_file() and not refresh:
@@ -234,12 +273,14 @@ CRITERIA = [
     ("agl_min_km", ">=", "min_agl", "{:.2f}", "km"),
     ("surface", ">=", "min_surface", "{:.2f}", ""),
     ("rain", "<=", "max_rain", "{:.2f}", ""),
+    ("insitu_max", "<=", "max_insitu", "{:.0f}", "pts"),
     ("gap_max", "<=", "max_gap", "{:.0f}", "s"),
 ]
 LABELS = {
     "track_change": "track change", "roll_max": "|roll| max",
     "alt_change": "altitude change", "agl_min_km": "lowest AGL",
     "surface": "surface echo", "rain": "rain", "gap_max": "longest gap",
+    "insitu_max": "flight-level echo",
 }
 
 
@@ -259,6 +300,7 @@ def evaluate(sw, start, length):
         ts = np.sort(t[m & (sw["side"] == side)])
         gaps.append(np.diff(np.concatenate([[start], ts, [start + length]])).max())
     n_down = sw["n_down"][m].sum()
+    n_insitu = sw["n_insitu"][m]
     return {
         "heading_change": change(sw["heading"][m]),
         "track_change": change(sw["track"][m]),
@@ -270,6 +312,8 @@ def evaluate(sw, start, length):
         "agl_min_km": float(np.nanmin(sw["agl"][m])) / 1e3,
         "surface": float(sw["n_surf"][m].sum() / n_down) if n_down else np.nan,
         "rain": float(sw["n_rain"][m].sum() / max(1, sw["n_above"][m].sum())),
+        # largest count of in-situ points in a sweep (nan: not known)
+        "insitu_max": float(n_insitu.max()) if (n_insitu >= 0).all() else np.nan,
         "gap_max": float(max(gaps)),
         "lat": float(np.nanmean(sw["lat"][m])), "lon": float(np.nanmean(sw["lon"][m])),
         "n_fore": int((m & (sw["side"] == 0)).sum()),
@@ -282,6 +326,8 @@ def failed(v, crit):
     out = []
     for key, test, opt, _, _ in CRITERIA:
         x, lim = v[key], getattr(crit, opt)
+        if key == "insitu_max" and not np.isfinite(x):
+            continue  # files without SQI, WIDTH or VEL: not tested (warned)
         ok = np.isfinite(x) and (x <= lim if test == "<=" else x >= lim)
         if not ok:
             out.append(key)
@@ -293,6 +339,7 @@ def score(v, crit):
             + v["alt_change"] / crit.max_alt_change
             + v["rain"] / crit.max_rain
             + (1 - v["surface"]) / max(1 - crit.min_surface, 0.05)
+            + np.nan_to_num(v["insitu_max"]) / crit.max_insitu
             + v["roll_sd"] / 1.0)
 
 
@@ -354,8 +401,12 @@ def describe(v, crit, indent="    "):
     bad = failed(v, crit)
     for key, test, opt, fmt, unit in CRITERIA:
         lim = getattr(crit, opt)
+        if not np.isfinite(v[key]) and key == "insitu_max":
+            lines.append(f"{indent}n/a  {LABELS[key]:17s} {'':>11s}"
+                         f" (needs SQI, WIDTH and VEL in the files)")
+            continue
         mark = "FAIL" if key in bad else "ok  "
-        lines.append(f"{indent}{mark} {LABELS[key]:16s} {fmt.format(v[key]):>7s} {unit:3s}"
+        lines.append(f"{indent}{mark} {LABELS[key]:17s} {fmt.format(v[key]):>7s} {unit:3s}"
                      f" ({test} {lim:g})")
     lines.append(f"{indent}     heading change {v['heading_change']:.1f} deg, roll sd {v['roll_sd']:.2f} deg,"
                  f" altitude {v['alt_km']:.2f} km MSL / {v['agl_km']:.2f} km AGL,")
@@ -440,8 +491,8 @@ def plot(sw, crit, starts, vals, ok, cands, check, flight, out_png):
     length = crit.window * 60
     spans = passing_spans(starts, ok, crit)
 
-    fig = plt.figure(figsize=(16, 10.5), layout="constrained")
-    gs = fig.add_gridspec(5, 2, width_ratios=(1.0, 1.45), height_ratios=(1, 1, 1, 1, 1.6))
+    fig = plt.figure(figsize=(16, 12), layout="constrained")
+    gs = fig.add_gridspec(6, 2, width_ratios=(1.0, 1.45), height_ratios=(1, 1, 1, 1, 1, 1.6))
     gs_left = gs[:, 0].subgridspec(2, 1, height_ratios=(3, 1.3))
 
     # --- map -------------------------------------------------------
@@ -503,8 +554,9 @@ def plot(sw, crit, starts, vals, ok, cands, check, flight, out_png):
     ax_tab = fig.add_subplot(gs_left[1])
     ax_tab.axis("off")
     rows = [f"{'':3s} {'window (UTC)':13s} {'alt':>6s} {'dtrk':>5s} {'roll':>5s} {'dalt':>5s}"
-            f" {'surf':>5s} {'rain':>5s}  {'lat, lon':s}",
-            f"{'':3s} {'':13s} {'km':>6s} {'deg':>5s} {'deg':>5s} {'m':>5s}"]
+            f" {'surf':>5s} {'rain':>5s} {'echo':>5s}  {'lat, lon':s}",
+            f"{'':3s} {'':13s} {'km':>6s} {'deg':>5s} {'deg':>5s} {'m':>5s}"
+            f" {'':5s} {'':5s} {'pts':>5s}"]
     entries = [(f"C{k}", starts[c["index"]], vals[c["index"]]) for k, c in enumerate(cands, 1)]
     if check is not None:
         v = evaluate(sw, check, length)
@@ -514,7 +566,8 @@ def plot(sw, crit, starts, vals, ok, cands, check, flight, out_png):
         rows.append(f"{name:3s} {utc(s, '%H:%M')}-{utc(s + length, '%H:%M'):7s}"
                     f" {v['alt_km']:6.2f} {v['track_change']:5.1f} {v['roll_max']:5.1f}"
                     f" {v['alt_change']:5.0f} {v['surface']:5.2f} {v['rain']:5.2f}"
-                    f"  {v['lat']:.2f}, {v['lon']:.2f}")
+                    + (f" {v['insitu_max']:5.0f}" if np.isfinite(v["insitu_max"]) else f" {'n/a':>5s}")
+                    + f"  {v['lat']:.2f}, {v['lon']:.2f}")
     if not cands:
         rows.append("no window meets all criteria")
     ax_tab.text(0, 1, "\n".join(rows), transform=ax_tab.transAxes, va="top", ha="left",
@@ -523,8 +576,8 @@ def plot(sw, crit, starts, vals, ok, cands, check, flight, out_png):
 
     # --- time series -----------------------------------------------
     axes = [fig.add_subplot(gs[0, 1])]
-    axes += [fig.add_subplot(gs[i, 1], sharex=axes[0]) for i in range(1, 5)]
-    ax_alt, ax_hdg, ax_att, ax_echo, ax_cur = axes
+    axes += [fig.add_subplot(gs[i, 1], sharex=axes[0]) for i in range(1, 6)]
+    ax_alt, ax_hdg, ax_att, ax_echo, ax_ins, ax_cur = axes
 
     def bands(ax, label=False):
         for a, b in spans:
@@ -540,7 +593,7 @@ def plot(sw, crit, starts, vals, ok, cands, check, flight, out_png):
             for e in (check, check + length):
                 ax.axvline(to_dt(e), color=TEXT, lw=1.0, ls="--", zorder=1)
 
-    for ax in axes[:4]:
+    for ax in axes[:5]:
         bands(ax, label=ax is ax_alt)
         ax.grid(True, axis="y", color=GRID, lw=0.6)
         for s in ("top", "right"):
@@ -586,6 +639,23 @@ def plot(sw, crit, starts, vals, ok, cands, check, flight, out_png):
     ax_echo.set_ylabel("fraction")
     ax_echo.legend(loc="center right", fontsize=8, ncol=1, framealpha=0.9,
                    facecolor="white", edgecolor="none")
+
+    # echo at flight level: in-situ points of cns_eldo_cai, each sweep
+    known = sw["n_insitu"] >= 0
+    ax_ins.scatter(x[known], sw["n_insitu"][known], s=2, color=SERIES[0], alpha=0.5, lw=0,
+                   rasterized=True)
+    ax_ins.axhline(crit.max_insitu, color=TEXT, lw=1.0, ls=(0, (4, 3)))
+    ax_ins.text(0.005, crit.max_insitu, f" limit {crit.max_insitu:g}",
+                transform=ax_ins.get_yaxis_transform(), ha="left", va="bottom", fontsize=8,
+                color=TEXT, bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.85, "pad": 1})
+    top = max(crit.max_insitu * 1.3, float(sw["n_insitu"].max()) * 1.05)
+    ax_ins.set_ylim(0, top)
+    ax_ins.set_ylabel("points / sweep")
+    ax_ins.set_title("Echo at flight level: gates with echo within 5 km on near-horizontal rays"
+                     " (in-situ points of cns_eldo_cai)", loc="left", fontsize=9, color=TEXT2)
+    if not known.any():
+        ax_ins.text(0.5, 0.5, "not known: the files have no SQI, WIDTH or VEL",
+                    transform=ax_ins.transAxes, ha="center", va="center", fontsize=9, color=TEXT2)
 
     prof = sw["profile"].astype(float)
     hgrid = (H_BOT + (np.arange(N_H) + 0.5) * H_STEP) / 1e3
@@ -647,6 +717,9 @@ def main():
     ap.add_argument("--min-agl", type=float, default=2.0, help="km (2.0)")
     ap.add_argument("--min-surface", type=float, default=0.5, help="fraction (0.5)")
     ap.add_argument("--max-rain", type=float, default=0.3, help="fraction (0.3)")
+    ap.add_argument("--max-insitu", type=float, default=500.0,
+                    help="flight-level echo: in-situ points per sweep (500, what "
+                         "cns_eldo_cai holds)")
     ap.add_argument("--max-gap", type=float, default=30.0, help="s (30)")
     ap.add_argument("--refresh", action="store_true", help="read the sweep files again")
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1),
@@ -687,9 +760,19 @@ def main():
         f"  track change <= {crit.max_track:g} deg, |roll| <= {crit.max_roll:g} deg, "
         f"altitude change <= {crit.max_alt_change:g} m, AGL >= {crit.min_agl:g} km,",
         f"  surface echo >= {crit.min_surface:g}, rain <= {crit.max_rain:g}, "
-        f"gaps <= {crit.max_gap:g} s (see the top of 0_find_period.py)",
+        f"flight-level echo <= {crit.max_insitu:g} points per sweep,",
+        f"  gaps <= {crit.max_gap:g} s (see the top of 0_find_period.py)",
         "",
     ]
+    n_unknown = int((sw["n_insitu"] < 0).sum())
+    if n_unknown:
+        lines += [
+            f"Warning: {n_unknown} of {len(t)} sweep files have no SQI, WIDTH or VEL, so the",
+            "  flight-level echo is not tested in the windows that hold them (n/a). Convert",
+            f"  the RAW files with {RADX_FIELDS} and run with --refresh",
+            "  (docs/user_guide.md, section 4.1).",
+            "",
+        ]
     if not cands:
         lines.append("No window meets all criteria. Relax a limit (see --help), or check the data.")
     for k, c in enumerate(cands, 1):

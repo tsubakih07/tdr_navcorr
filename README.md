@@ -15,6 +15,8 @@ between rounds is still done by hand.
 - [User guide](docs/user_guide.md): setup, choosing a period, the procedure step by step, files
   and units, troubleshooting. Start with its [Quick start](docs/user_guide.md#2-quick-start).
 - [Design notes](docs/design_notes.md): why the scripts work the way they do.
+- [Why the choice of period matters](docs/why_period_matters.md): echo at flight level breaks
+  `cns_eldo_cai`; how to choose a period that avoids it.
 
 ## Requirements
 
