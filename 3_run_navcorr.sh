@@ -248,7 +248,7 @@ elif [[ $n_over -gt 0 ]]; then
     echo "  so the corrections of this round are wrong."
     echo "  Nothing was archived for round $N."
     echo "  These points are echoes within 5 km of the aircraft, at flight level."
-    echo "  Choose a period flown in clear air (docs/why_period_matters.md), or use"
+    echo "  Choose a calibration leg in clear air (docs/why_period_matters.md), or use"
     echo "  a cns_eldo_cai built with larger arrays and set CNS_INSITU_MAX to their size."
     echo "  Log: cases/$CASE/corrections/cns_eldo_cai.log"
     exit 1

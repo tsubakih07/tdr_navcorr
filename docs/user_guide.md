@@ -2,25 +2,25 @@
 
 Navigation and pointing corrections (cfac) for the NOAA P-3 Tail Doppler Radar.
 Applies to tdr_navcorr with case directories (`cases/<case>/`, December 8, 2026) and later. Last
-updated December 9, 2026.
+updated December 10, 2026.
 
 > [!NOTE]
-> **Status.** The workflow has been tested on one flight so far, 20241008I1 (N43RF, Hurricane
-> Milton): candidate C1, 08:34–08:44 UTC (case `20241008I1_C1`), which is the example in this
-> guide, and the test period 09:18–09:28 UTC (case `20241008I1_test`). A period at 3.1 km,
-> 09:39–09:49 UTC (case `20241008I1_C3`), did not converge because of echo at flight level
-> ([why the choice of period matters](why_period_matters.md)). The sign change of `drift_corr`
-> ([Section 7.2](#72-sign-of-the-drift-correction)) has not yet been checked on N42RF or on
-> other flights.
+> **Status.** The workflow has been tested on calibration legs of one flight so far,
+> 20241008I1 (N43RF, Hurricane Milton): candidate C1, 08:34–08:44 UTC (case `20241008I1_C1`),
+> which is the example in this guide, and 09:18–09:28 UTC (case `20241008I1_test`). A calibration
+> leg at 3.1 km, 09:39–09:49 UTC (case `20241008I1_C3`), did not converge because of echo at
+> flight level ([why the choice of calibration leg matters](why_period_matters.md)). The sign
+> change of `drift_corr` ([Section 7.2](#72-sign-of-the-drift-correction)) has not yet been
+> checked on N42RF or on other flights.
 
 tdr_navcorr finds the navigation and pointing corrections (cfac files) for the fore and aft
-antennas of the NOAA P-3 Tail Doppler Radar (TDR) from a short straight-and-level flight
-segment. The scripts wrap the navigation code of
-[Airborne-Radar-QC](https://github.com/mmbell/Airborne-Radar-QC) and keep track of the rounds,
-the sums and the units. The only manual part is rebuilding the Doppler velocity in soloiv
-between rounds.
+antennas of the NOAA P-3 Tail Doppler Radar (TDR) from a *calibration leg*: a short stretch,
+about 10 minutes, of straight-and-level flight on one leg of the flight. The scripts wrap the
+navigation code of [Airborne-Radar-QC](https://github.com/mmbell/Airborne-Radar-QC) and keep
+track of the rounds, the sums and the units. The only manual part is rebuilding the Doppler
+velocity in soloiv between rounds.
 
-This guide walks through one calibration period from start to finish, then explains the files,
+This guide walks through one calibration leg from start to finish, then explains the files,
 the default settings and the common errors. The [design notes](design_notes.md) explain why the
 scripts work the way they do.
 
@@ -29,7 +29,7 @@ scripts work the way they do.
 1. [How it works](#1-how-it-works)
 2. [Quick start](#2-quick-start)
 3. [One-time setup](#3-one-time-setup)
-4. [Choose a calibration period](#4-choose-a-calibration-period)
+4. [Choose a calibration leg](#4-choose-a-calibration-leg)
 5. [Step by step](#5-step-by-step)
 6. [Files and units](#6-files-and-units)
 7. [Things to know](#7-things-to-know)
@@ -41,8 +41,8 @@ scripts work the way they do.
 ## 1. How it works
 
 The method uses the echo from the Earth's surface, whose height and velocity are known: in the
-default settings the surface lies at a constant 0 km and does not move. During a
-straight-and-level leg, `cns_eldo_cai` (Airborne-Radar-QC, based on Georgis et al. 2000)
+default settings the surface lies at a constant 0 km and does not move. During the calibration
+leg, `cns_eldo_cai` (Airborne-Radar-QC, based on Georgis et al. 2000)
 compares the surface height seen by the radar with that level, and the surface Doppler velocity
 with zero. From the misfits it solves for the errors in tilt, rotation angle, pitch, heading,
 range delay and aircraft altitude. Tilt, rotation angle and range delay are solved separately
@@ -52,14 +52,15 @@ The correction is iterative. Each round finds the errors that remain with the cf
 soloiv before it, and the cfac for the next round is the sum of all rounds so far. You repeat
 rounds until the corrections are close to zero, then adopt the cfac that tested best.
 
-Each period is a *case*, named by `CASE` in its config. A case has its own working directory,
-`cases/<case>/`, and every script after Step 1 takes the case name as its first argument, so
-several periods (for example two legs of a flight) can be worked on side by side.
+Each calibration leg is a *case*, named by `CASE` in its config. A case has its own working
+directory, `cases/<case>/`, and every script after Step 1 takes the case name as its first
+argument, so several calibration legs (for example on the outbound and inbound legs of a flight)
+can be worked on side by side.
 
 | Step | Command | Where | What happens |
 |---|---|---|---|
-| 0 | `python 0_find_period.py <flight_dir>` | Terminal, then HawkEye or soloiv | Proposes candidate windows of straight-and-level flight with their config values; you look at their sweeps and choose one ([Section 4](#4-choose-a-calibration-period)). |
-| 1 | `./1_prepare_swp.sh configs/<case>.sh` | Terminal | Creates `cases/<case>/`, converts the Sigmet RAW files of the period to CfRadial sweep files, splits them into `fore/` and `aft/`, and writes `DATA_cns_run`. |
+| 0 | `python 0_find_period.py <flight_dir>` | Terminal, then HawkEye or soloiv | Proposes candidate calibration legs with their config values; you look at their sweeps and choose one ([Section 4](#4-choose-a-calibration-leg)). |
+| 1 | `./1_prepare_swp.sh configs/<case>.sh` | Terminal | Creates `cases/<case>/`, converts the Sigmet RAW files of the calibration leg to CfRadial sweep files, splits them into `fore/` and `aft/`, and writes `DATA_cns_run`. |
 | 2 | `./2_prepare_solo_edit.sh <case> fore`, then `aft` | Terminal, then soloiv (by hand) | Rebuilds the ground-relative velocity `VR` in every sweep (and `SW`, `NCP` in round 1). |
 | 3 | `./3_run_navcorr.sh <case>` | Terminal | Runs one round of `cns_eldo_cai`, saves it, updates the cumulative cfac and plots all rounds. |
 | 4 | Steps 2 and 3 again | soloiv, then terminal | Applies the latest cumulative cfac in soloiv and tests it in the next round. |
@@ -68,11 +69,12 @@ several periods (for example two legs of a flight) can be worked on side by side
 
 ## 2. Quick start
 
-The whole procedure for one period, once the software is set up ([Section 3](#3-one-time-setup)):
+The whole procedure for one calibration leg, once the software is set up ([Section
+3](#3-one-time-setup)):
 
 ```bash
 cd ~/git/tdr_navcorr
-# Choose the period: candidates and their config lines, then look at them in HawkEye
+# Choose the calibration leg: candidates and their config lines, then look at them in HawkEye
 ~/miniconda3/envs/noaa_tdr/bin/python 0_find_period.py <flight_dir>   # periods/<flight>/
 HawkEye -f $(cat periods/<flight>/C1_fore.txt)
 
@@ -96,7 +98,7 @@ cp configs/20241008I1_example.sh configs/<case>.sh   # then edit it (paste the c
 ```
 
 `<case>` may also be given as `cases/<case>` (with tab completion). The results stay in
-`cases/<case>/archive/`; nothing has to be cleared before the next period.
+`cases/<case>/archive/`; nothing has to be cleared before the next calibration leg.
 
 soloiv Editor commands, run on all sweeps (First Sweep to Last Sweep):
 
@@ -145,9 +147,10 @@ copy VG to VR
 
 - **RadxConvert** (LROSE) and **ncdump** (netCDF) on your `PATH`.
 - **Python with numpy, netCDF4 and matplotlib** (cartopy optional, for coastlines) to find a
-  period with `0_find_period.py` ([Section 4](#4-choose-a-calibration-period)). The `noaa_tdr`
-  conda environment has them: run it as `~/miniconda3/envs/noaa_tdr/bin/python 0_find_period.py`.
-- **HawkEye** (LROSE), optional, to look at the candidate periods.
+  calibration leg with `0_find_period.py` ([Section 4](#4-choose-a-calibration-leg)). The
+  `noaa_tdr` conda environment has them: run it as `~/miniconda3/envs/noaa_tdr/bin/python
+  0_find_period.py`.
+- **HawkEye** (LROSE), optional, to look at the candidate calibration legs.
 - **Python with matplotlib** for the convergence plot. `3_run_navcorr.sh` uses `$PYTHON` if set,
   otherwise the first of `python3`, `python` and `~/miniconda3/envs/noaa_tdr/bin/python` that can
   import matplotlib. Without one it skips the plot.
@@ -162,28 +165,30 @@ which RadxConvert ncdump
 ls -l readnetcdf_DBZ_VR cns_eldo_cai   # both should point to the built programs
 ```
 
-## 4. Choose a calibration period
+## 4. Choose a calibration leg
+
+A calibration leg is a short stretch of one leg of the flight. What to look for:
 
 - About **10 minutes of straight-and-level flight**.
 - Clear air, where the surface shows up clearly in reflectivity, is best. Light rain is still usable.
 - **No cloud or rain at flight level**, within 5 km of the aircraft. Such echo breaks
-  `cns_eldo_cai` ([why the choice of period matters](why_period_matters.md)).
+  `cns_eldo_cai` ([why the choice of calibration leg matters](why_period_matters.md)).
   `0_find_period.py` tests for it.
 - Over land the surface does not move, which is ideal. Flight over the ocean is still usable (but
   see [Section 10](#10-known-issues-and-open-questions)).
 - In hurricane flights, inbound and outbound legs are usually good.
-- Cai et al. (2018) suggest legs of at least about 5 minutes, flown smoothly at about 3 km above
-  ground or higher, because turbulence adds errors. Inside a hurricane, 3 km is often still in
-  the cloud and rain: in flight 20241008I1 only the legs at 7 km were clear.
+- Cai et al. (2018) suggest calibration legs of at least about 5 minutes, flown smoothly at about
+  3 km above ground or higher, because turbulence adds errors. Inside a hurricane, 3 km is often
+  still in the cloud and rain: in flight 20241008I1 only the legs at 7 km were clear.
 
-One period gives one pair of cfac files (fore and aft), which you then apply to the rest of the
-flight.
+One calibration leg gives one pair of cfac files (fore and aft), which you then apply to the rest
+of the flight.
 
-Choosing the period takes two steps: `0_find_period.py` screens the whole flight against these
-conditions and proposes candidate windows with their config values (4.1), and you then look at
-the sweeps of the candidates in HawkEye or soloiv before you pick one (4.2). The script only
-measures what it can compute from the files; whether the surface echo really is clean, and
-whether the rain is light enough, is for you to judge in the sweeps.
+Choosing the calibration leg takes two steps: `0_find_period.py` screens the whole flight against
+these conditions and proposes candidate calibration legs with their config values (4.1), and you
+then look at the sweeps of the candidates in HawkEye or soloiv before you pick one (4.2). The
+script only measures what it can compute from the files; whether the surface echo really is
+clean, and whether the rain is light enough, is for you to judge in the sweeps.
 
 ### 4.1 Find candidates with 0_find_period.py
 
@@ -242,11 +247,12 @@ Output, in `periods/<flight>/` (not tracked by git):
   window), and the HawkEye commands of 4.2.
 - **`C<k>_fore.txt`, `C<k>_aft.txt`**: the sweep files of candidate k.
 
-![Candidate calibration periods for flight 20241008I1](img/candidates.png)
+![Candidate calibration legs for flight 20241008I1](img/candidates.png)
 
 *Figure 4. `candidates.png` for flight 20241008I1 (N43RF). 14 of 329 windows meet all
-conditions, all on the outbound leg at 7.1 km, and give two candidates: C1, 08:34–08:44 UTC, the
-period of the examples in this guide (case `20241008I1_C1`), and C2, 09:14–09:24 UTC. The legs
+conditions, all on the outbound leg at 7.1 km, and give two candidate calibration legs: C1,
+08:34–08:44 UTC, the calibration leg of the examples in this guide (case `20241008I1_C1`), and
+C2, 09:14–09:24 UTC. The legs
 at 2.5–3.1 km after 09:35 fail the flight-level echo test (second panel from the bottom): the
 aircraft flew in the storm's cloud and rain. Before that test was added, 34 windows passed,
 including three candidates on those legs.*
@@ -258,9 +264,9 @@ To test a window of your own, for example after shifting a candidate in 4.2, giv
 ```
 
 This prints the values of that window with `ok`/`FAIL` for each condition, and marks it dashed in
-the plot. For example, the window of the first test period of flight 20241008I1 (09:18–09:28,
-case `20241008I1_test`) fails three conditions: a turn of about 8° at 09:24 (|roll| up to 8.6°),
-and the start of a descent at 09:27 (211 m within the window).
+the plot. For example, the window of the first calibration leg tried on flight 20241008I1
+(09:18–09:28, case `20241008I1_test`) fails three conditions: a turn of about 8° at 09:24 (|roll|
+up to 8.6°), and the start of a descent at 09:27 (211 m within the window).
 
 ### 4.2 Look at the candidates in HawkEye or soloiv
 
@@ -273,7 +279,7 @@ Before you choose a candidate, look at its sweeps, fore and aft:
   surface echo below it.
 - **No echo near the aircraft**: none within 5 km on the rays pointing to the sides (near
   horizontal), in any sweep. A few seconds of cloud are enough to break `cns_eldo_cai`
-  ([why the choice of period matters](why_period_matters.md)).
+  ([why the choice of calibration leg matters](why_period_matters.md)).
 - **No turns or altitude changes** that the 10-minute statistics missed, for example near the
   ends of the window.
 - **The time and position** of the first and last sweeps match the window.
@@ -291,18 +297,18 @@ of the radar for the sweep on display.
 **soloiv.** soloiv shows the sweeps of a directory, so the simplest way is to set the candidate
 up as a case (Step 1) and open its `cases/<case>/fore/` and `aft/` in soloiv. The time is in the
 title of each frame; the position of the radar is in the **View** window (right-click in a frame,
-then View): `Radar Lat`, `Lon`, `Alt`. If the period turns out not to be good, delete the case
-with `./start_over.sh <case>` and try another candidate.
+then View): `Radar Lat`, `Lon`, `Alt`. If the calibration leg turns out not to be good, delete
+the case with `./start_over.sh <case>` and try another candidate.
 
 If you shift the window, test it with `--check` (4.1) and put your times in the config. Then copy
 the config lines of the chosen window into `configs/<case>.sh` and go on with Step 1.
 
 ## 5. Step by step
 
-### Step 1: Set up the period
+### Step 1: Set up the calibration leg
 
 Copy the example config and edit it, or paste the config lines of the candidate you chose in
-[Section 4](#4-choose-a-calibration-period):
+[Section 4](#4-choose-a-calibration-leg):
 
 ```bash
 cp configs/20241008I1_example.sh configs/<case>.sh
@@ -319,12 +325,13 @@ RAW_DIRS=(                                   # Sigmet RAW files
 )
 START_TIME="2024-10-08 08:34:00"             # UTC
 END_TIME="2024-10-08 08:44:00"
-LAT_ORIGIN="26.58"                           # approx. lat/lon of the period
+LAT_ORIGIN="26.58"                           # approx. lat/lon of the calibration leg
 LON_ORIGIN="-84.06"
 ```
 
 `CASE` names the case directory, so it must be a single directory name (letters, digits, `.`,
-`_`, `-`), and each period needs its own. For several legs of one flight, use names such as
+`_`, `-`), and each calibration leg needs its own. For several calibration legs of one flight,
+use names such as
 `20241008I1_C1` and `20241008I1_C2`. `TM` holds the fore antenna (tilt +20°) and `TS` the
 aft antenna (tilt −20°). Times are UTC in the form `YYYY-MM-DD hh:mm:ss`. Then run:
 
@@ -345,10 +352,10 @@ The script:
 6. saves the config, the RadxConvert log and the tool versions in `archive/` (`config.sh`,
    `RadxConvert_swp.log`, `versions.txt`).
 
-It refuses to run if the case is already set up (see
-[Step 6](#step-6-work-on-several-periods)). A window may cross 0 UTC: the stop time is then
-written as HHMMSS + 240000, as `cns_eldo_cai` expects (23:55:00–00:05:00 becomes
-`235500 240500`).
+It refuses to run if the case is already set up (see [Step
+6](#step-6-work-on-several-calibration-legs)). A window may cross 0 UTC: the stop time is then
+written as HHMMSS + 240000, as `cns_eldo_cai` expects (23:55:00–00:05:00 becomes `235500
+240500`).
 
 Before going on, look at the sweep files in `cases/<case>/fore/` and `aft/`, and at the
 settings in `cases/<case>/DATA_cns_run` ([Section 8](#8-default-settings-data_cns_run)).
@@ -403,10 +410,10 @@ The script works in `cases/<case>/` (all the paths below are inside it). In orde
    and checks that every file holds `DBZ`, `VR`, `SW` and `NCP`;
 3. runs `readnetcdf_DBZ_VR` and checks that it wrote one non-empty text file per CfRadial file
    (the program exits with status 0 even when it stops at an error);
-4. updates the number of files in `DATA_cns_run`, runs `cns_eldo_cai`, and stops if any sweep
-   had more than 500 in-situ points, which `cns_eldo_cai` cannot hold
-   ([why the choice of period matters](why_period_matters.md)). Nothing of the round is saved
-   then. For a `cns_eldo_cai` built with larger arrays, set `CNS_INSITU_MAX` to their size;
+4. updates the number of files in `DATA_cns_run`, runs `cns_eldo_cai`, and stops if any sweep had
+   more than 500 in-situ points, which `cns_eldo_cai` cannot hold ([why the choice of calibration
+   leg matters](why_period_matters.md)). Nothing of the round is saved then. For a `cns_eldo_cai`
+   built with larger arrays, set `CNS_INSITU_MAX` to their size;
 5. saves the round in `archive/` (with the sign of `drift_corr` flipped for soloiv;
    [Section 7.2](#72-sign-of-the-drift-correction)), adds it to the cumulative cfac, writes
    `fore/cfac.fore` and `aft/cfac.aft` for soloiv, keeps the rest of the `cns_eldo_cai` output in
@@ -476,11 +483,11 @@ Cumulative cfac (in cases/20241008I1_C1/):
 > any sweep file in `fore/` or `aft/` has not changed since the previous round.
 
 **When to stop.** Stop when the corrections of a round are close to zero and the cumulative
-values in the lower panels have settled. In case `20241008I1_C1` the angle corrections fell
-below 0.01° in round 2 and the range-delay and altitude corrections below 1 m in round 3; from
-round 4 on, all stayed below 0.1 m and 0.001°. A period that keeps moving by several metres or
-by 0.05° from round to round is suspect: check it for echo at flight level
-([why the choice of period matters](why_period_matters.md)). There is no fixed threshold yet
+values in the lower panels have settled. In case `20241008I1_C1` the angle corrections fell below
+0.01° in round 2 and the range-delay and altitude corrections below 1 m in round 3; from round 4
+on, all stayed below 0.1 m and 0.001°. A calibration leg whose corrections keep moving by several
+metres or by 0.05° from round to round is suspect: check it for echo at flight level ([why the
+choice of calibration leg matters](why_period_matters.md)). There is no fixed threshold yet
 ([Section 10](#10-known-issues-and-open-questions)).
 
 ### Step 5: Choose the final cfac
@@ -540,10 +547,10 @@ start soloiv, set `CFAC_FILES` with the radar name (for example
 `CFAC_FILES="N43RF-TM > cfac.fore"`; soloiv compares the first 8 characters of the instrument
 name), and check that soloiv prints `Opening cfac file` before you edit.
 
-### Step 6: Work on several periods
+### Step 6: Work on several calibration legs
 
-A new period does not disturb the cases already there. Give its config its own `CASE` and run
-Step 1:
+A new calibration leg does not disturb the cases already there. Give its config its own `CASE`
+and run Step 1:
 
 ```bash
 cp configs/20241008I1_example.sh configs/20241008I1_C2.sh   # paste the config lines of C2
@@ -585,8 +592,8 @@ cp -R cases/<case>/archive path/to/results/<case>   # if you need the rounds els
 first lists what it will delete, says how many rounds `archive/` holds and whether a final cfac
 has been selected, and deletes only if you type `yes`.
 
-**Moving a period of the old layout.** Before case directories, the working directories (`swp/`,
-`fore/`, `aft/`, `archive/`, `cfradial/`, `corrections/`, `DATA_cns_run`) were in the
+**Moving a calibration leg of the old layout.** Before case directories, the working directories
+(`swp/`, `fore/`, `aft/`, `archive/`, `cfradial/`, `corrections/`, `DATA_cns_run`) were in the
 tdr_navcorr directory itself. If they are still there, the scripts print a warning with the
 commands to move them into a case:
 
@@ -679,7 +686,7 @@ rebuilt exactly, so commit the tools before a run whose results you will publish
 
 `1_prepare_swp.sh` writes `cases/<case>/DATA_cns_run` from `params/DATA_cns_template` and fills
 in lines 3–6. The rest follows the navigation correction guide. Edit `DATA_cns_run` after Step 1
-if a period needs something different; the file used in each round is saved as
+if a calibration leg needs something different; the file used in each round is saved as
 `archive/DATA_cns_runN`.
 
 Lines 1–2 name the output and input directories relative to the case directory
@@ -695,7 +702,7 @@ longer.
 | 9 | Aircraft altitude | 1 (`altitude`) | 2 uses `altitude_agl`. |
 | 10 | Surface reflectivity range | +5 dBZ (at 10 km) to 60 dBZ | |
 | 11 | VDOP | 2 | `VR` is already ground-relative (Step 2). |
-| 13 | Weights: surface height, surface Doppler, in-situ wind | 1, 1, 0 | See [Section 10](#10-known-issues-and-open-questions) for legs over the ocean. |
+| 13 | Weights: surface height, surface Doppler, in-situ wind | 1, 1, 0 | See [Section 10](#10-known-issues-and-open-questions) for calibration legs over the ocean. |
 | 15–20 | Errors solved for | Tilt and rotation (fore, aft), pitch, heading, range delay (fore, aft), aircraft altitude | Not solved: horizontal position (dX, dY) and ground speed (dVH), whose error is taken as zero. |
 | 24–29 | Initial guesses | All 0 | |
 | 31 | Surface | Constant 0 km, no terrain map | Suits flights over the ocean. |
@@ -715,14 +722,14 @@ fills it from `SQI`.
 | `Error: K field(s) missing in the sweep files:` | Step 2 has not been done on the files listed. Run it on all sweeps of both antennas. |
 | `Error: readnetcdf_DBZ_VR wrote K of M text files` | See `cases/<case>/cfradial/readnetcdf.log`; the program stops at the first missing variable. `No variable named eastward_wind found` means an older soloiv dropped the winds: rebuild soloiv. |
 | `Error: K of M sweep files in cases/<case>/fore/ (aft/) not changed since round N:` | The cfac of the previous round was not applied to all sweeps of that antenna. Apply it with `./2_prepare_solo_edit.sh <case> fore` (or `aft`), or use `--force`. |
-| `Error: case <case> is already set up` (Step 1) | The config's `CASE` names a case that exists. Give a new period its own `CASE`, or delete the case with `./start_over.sh <case>` to redo it. |
+| `Error: case <case> is already set up` (Step 1) | The config's `CASE` names a case that exists. Give a new calibration leg its own `CASE`, or delete the case with `./start_over.sh <case>` to redo it. |
 | `Error: no case '<case>'` | There is no `cases/<case>/`. The message lists the cases; so does `./list_cases.sh`. |
 | `Error: this is already the step-2 shell of …` | `2_prepare_solo_edit.sh` was run inside a step-2 shell. Type `exit` first. |
-| `Warning: … holds working directories of the old layout` | Move them into a case directory ([Step 6](#step-6-work-on-several-periods)). |
+| `Warning: … holds working directories of the old layout` | Move them into a case directory ([Step 6](#step-6-work-on-several-calibration-legs)). |
 | `Error: cannot get one radar name from the sweep file names` | `fore/` or `aft/` holds files of more than one radar, or names not in the form `cfrad.<start>_to_<end>_<radar>_<scan>.nc`. |
 | `Error: no raw files between …` | Check `RAW_DIRS` and the window (UTC). Files are selected by the time in the Sigmet file name. |
 | `Error: cns_eldo_cai failed` | See `cases/<case>/corrections/cns_eldo_cai.log`. Check the date, time window and origin in `cases/<case>/DATA_cns_run`. |
-| `Error: in K of M sweeps, cns_eldo_cai found more than 500 in-situ points` | The period has cloud or rain within 5 km of the aircraft, at flight level. `cns_eldo_cai` overflows its arrays and its corrections are wrong; nothing was saved. Choose a period in clear air, or shift the window around the sweeps with echo ([why the choice of period matters](why_period_matters.md)). |
+| `Error: in K of M sweeps, cns_eldo_cai found more than 500 in-situ points` | The calibration leg has cloud or rain within 5 km of the aircraft, at flight level. `cns_eldo_cai` overflows its arrays and its corrections are wrong; nothing was saved. Choose a calibration leg in clear air, or shift the window around the sweeps with echo ([why the choice of calibration leg matters](why_period_matters.md)). |
 | soloiv: `Unable to open cfac.fore` | `CFAC_FILES` names a file that is not there. Start soloiv from the shell that `2_prepare_solo_edit.sh` opens. |
 | soloiv does not print `Opening cfac file` (round 2 on) | The radar name in `CFAC_FILES` does not match the files, so no cfac was applied. Quit soloiv and check the name. |
 | `Warning: no python with matplotlib found` | Set `PYTHON=/path/to/python`. The round itself was saved. |
@@ -734,7 +741,7 @@ fills it from `SQI`.
 - **Echo at flight level breaks `cns_eldo_cai`.** It keeps at most 500 in-situ points per sweep
   and does not check the count; past that, its corrections are wrong. `0_find_period.py` rejects
   such windows and `3_run_navcorr.sh` stops when this happens. See
-  [why the choice of period matters](why_period_matters.md).
+  [why the choice of calibration leg matters](why_period_matters.md).
 - **radarqc cannot replace soloiv yet.** Airborne-Radar-QC's Ruby interface (`radarqc`) has
   `setNavigationCorrections` and `removeAircraftMotion`, but its DORADE reader fails on
   Radx-written DORADE ("Seek Error").
@@ -745,21 +752,22 @@ fills it from `SQI`.
 
 ### Open questions (under investigation)
 
-- **Legs over the ocean.** The default settings assume that the surface Doppler velocity is zero,
-  but the sea surface moves, especially in a hurricane. Cai et al. (2018) recommend dropping that
-  condition over the ocean and using the surface height together with the in-situ wind instead
-  (weights 1, 0, 1). Before switching, look at the in-situ comparison in `cns_eldo_caiN.log`
-  (`dVINSITU`): in round 10 of case `20241008I1_C1`, the mean difference per sweep was +6.8 to
-  +16.0 m/s fore and −14.7 to −5.4 m/s aft, from about 25 points per sweep. Why the two
-  antennas differ, in opposite directions, should be understood first.
+- **Calibration legs over the ocean.** The default settings assume that the surface Doppler
+  velocity is zero, but the sea surface moves, especially in a hurricane. Cai et al. (2018)
+  recommend dropping that condition over the ocean and using the surface height together with the
+  in-situ wind instead (weights 1, 0, 1). Before switching, look at the in-situ comparison in
+  `cns_eldo_caiN.log` (`dVINSITU`): in round 10 of case `20241008I1_C1`, the mean difference per
+  sweep was +6.8 to +16.0 m/s fore and −14.7 to −5.4 m/s aft, from about 25 points per sweep. Why
+  the two antennas differ, in opposite directions, should be understood first.
 - **When to stop.** There is no fixed threshold for "close to zero". Record your reason with
-  `4_select_cfac.sh` so that choices can be compared across periods.
+  `4_select_cfac.sh` so that choices can be compared across calibration legs.
 - **Large first-round corrections.** In case `20241008I1_C1` the range delay (−164 m fore,
   −130 m aft) and the aircraft altitude (−103 m) took almost all of their value after 10 rounds
   (−159 m, −124 m and −99 m) in round 1. Whether the `altitude` variable is pressure or GPS
   altitude matters for these terms; comparing `altitude` with `altitude_agl` over the ocean would
-  tell. A period at 3.1 km of the same flight, run with larger arrays in `cns_eldo_cai`, gave
-  about 100 m more ([why the choice of period matters](why_period_matters.md#still-open)).
+  tell. A calibration leg at 3.1 km of the same flight, run with larger arrays in
+  `cns_eldo_cai`, gave about 100 m more
+  ([why the choice of calibration leg matters](why_period_matters.md#still-open)).
 
 ## 11. References
 

@@ -2,9 +2,9 @@
 
 # Case directories
 # ----------------
-# Each case (one period, named by CASE in its config) has its own working
-# directory cases/<CASE>/ with swp/ fore/ aft/ cfradial/ corrections/
-# archive/ and DATA_cns_run. 1_prepare_swp.sh creates it; the other
+# Each case (one calibration leg, named by CASE in its config) has its own
+# working directory cases/<CASE>/ with swp/ fore/ aft/ cfradial/
+# corrections/ archive/ and DATA_cns_run. 1_prepare_swp.sh creates it; the other
 # scripts take the case name as their first argument and write only in
 # that case's directory, so several cases can be worked on side by side.
 #

@@ -1,8 +1,9 @@
-"""Step 0: find candidate calibration periods in one TDR flight.
+"""Step 0: find candidate calibration legs in one TDR flight.
 
 Reads the CfRadial sweep files of a whole flight (fore and aft) and tests
 every window of 10 minutes (by default; one start per minute) against the
-conditions of a calibration period (docs/user_guide.md, section 4):
+conditions of a calibration leg (docs/user_guide.md, section 4), a short
+stretch of straight-and-level flight used for the navigation correction:
 
     straight      the track (direction over the ground) changes by at most
                   5 deg in the window; the heading may change more, with the
@@ -685,7 +686,7 @@ def plot(sw, crit, starts, vals, ok, cands, check, flight, out_png):
         ax.tick_params(labelbottom=False)
 
     aircraft = ", ".join(str(a) for a in sw["aircraft"])
-    fig.suptitle(f"{flight} ({aircraft}): candidate calibration periods "
+    fig.suptitle(f"{flight} ({aircraft}): candidate calibration legs "
                  f"({crit.window:g}-min windows). Look at them in HawkEye or soloiv "
                  "before choosing one" + ("; dashed: --check window" if check is not None else ""),
                  fontsize=13, color=TEXT, x=0.01, ha="left")
@@ -703,7 +704,7 @@ def parse_time(s):
 
 def main():
     ap = argparse.ArgumentParser(
-        description="Find candidate calibration periods in one TDR flight (step 0).",
+        description="Find candidate calibration legs in one TDR flight (step 0).",
         epilog="See the top of this file and docs/user_guide.md, section 4.")
     ap.add_argument("flight_dir", type=Path)
     ap.add_argument("--check", metavar="START", help="also test the window from START (UTC)")

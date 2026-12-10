@@ -3,7 +3,7 @@
 set -euo pipefail
 
 # ============================================================
-# Set up the case directory for one ~10-minute period
+# Set up the case directory for one calibration leg (~10 minutes)
 # (layout follows navcorr_guide_doc.pdf)
 #
 # Usage:
@@ -17,9 +17,9 @@ set -euo pipefail
 #             (read by 3_run_navcorr.sh)
 #   DATA_cns_run  from params/DATA_cns_template (date, time, origin)
 #   archive/config.sh, archive/RadxConvert_swp.log, archive/versions.txt
-# Each case has its own directory, so several periods can be worked on
-# side by side; the other scripts take the case name as their first
-# argument.
+# Each case has its own directory, so several calibration legs can be
+# worked on side by side; the other scripts take the case name as their
+# first argument.
 #
 # The sweep files are CfRadial (CfRadial1), one file per sweep. soloiv
 # (branch fix/issue-25-editor-bugs or later) writes an edit back to the
@@ -97,7 +97,7 @@ warn_old_layout "$NAV_DIR"
 for d in swp fore aft archive; do
     if [[ -d "$CASE_DIR/$d" && -n "$(ls -A "$CASE_DIR/$d")" ]]; then
         echo "Error: case $CASE is already set up (cases/$CASE/$d/ is not empty)."
-        echo "  For another period, give its config another CASE."
+        echo "  For another calibration leg, give its config another CASE."
         echo "  To set this case up again from the start, delete it first"
         echo "  (with all its rounds): ./start_over.sh $CASE"
         exit 1
