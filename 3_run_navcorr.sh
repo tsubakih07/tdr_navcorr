@@ -78,7 +78,7 @@ fi
 for p in readnetcdf_DBZ_VR cns_eldo_cai; do
     if [[ ! -x "$NAV_DIR/$p" ]]; then
         echo "Error: $NAV_DIR/$p not found: link it to the Airborne-Radar-QC"
-        echo "  program (see README.md, Requirements)."
+        echo "  program (see docs/user_guide.md, section 3)."
         exit 1
     fi
 done

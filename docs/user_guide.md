@@ -18,8 +18,8 @@ the sums and the units. The only manual part is rebuilding the Doppler velocity 
 between rounds.
 
 This guide walks through one calibration period from start to finish, then explains the files,
-the default settings and the common errors. The [README](../README.md) has the design notes
-behind the scripts.
+the default settings and the common errors. The [design notes](design_notes.md) explain why the
+scripts work the way they do.
 
 ## Contents
 
@@ -365,7 +365,7 @@ Last Sweep set Start Time 0 and Stop Time −1, so OK Do It! applies the command
 > `VR` must be ground-relative, with the aircraft motion removed: the default `DATA_cns_run`
 > uses `VDOP = 2`, which takes `VR` as it is. The navigation code reads the fields `DBZ`, `VR`,
 > `SW` and `NCP`. Always edit in `fore/` and `aft/`, where `2_prepare_step2.sh` starts the
-> shell, not through the links in `swp/`.
+> shell, not through the links in `swp/` ([why](design_notes.md#sweep-files-cfradial1-in-fore-and-aft)).
 
 ### Step 3: Run one round
 
@@ -395,7 +395,7 @@ found in each round, which should fall toward zero. The lower panels show the cu
 after each round, which should settle. Angles are in degrees; range delay and altitude are in
 metres.
 
-![Convergence plot of the cfac corrections over ten rounds, fore and aft, with the cumulative cfac below](../image-1.png)
+![Convergence plot of the cfac corrections over ten rounds, fore and aft, with the cumulative cfac below](img/cfac_convergence.png)
 
 *Figure 3. Convergence plot (`archive/cfac_convergence.png`) for the test period, 2024-10-08
 09:18–09:28 UTC (Hurricane Milton, N43RF). Rounds 1–6 were run before the drift-sign fix, so the
@@ -425,7 +425,8 @@ Cumulative cfac (in cases/20241008I1_test/):
 > [!NOTE]
 > `./3_run_navcorr.sh <case> --force` skips the check in item 1, for example after you change
 > only `DATA_cns_run`. A forced run is still added to the total; if that is not what you want, delete
-> the last round's files from `archive/` first.
+> the last round's files from `archive/` first. The sums start from the latest `_total_m` in
+> `archive/`, and the next run rewrites `fore/cfac.fore` and `aft/cfac.aft`.
 
 ### Step 4: Apply the corrections and repeat
 
@@ -563,11 +564,26 @@ mv swp fore aft archive cfradial corrections DATA_cns_run cases/<case>/
 ```
 
 Use `mv`, not `cp`: Step 3 compares the times of the sweep files with the last round, and `cp`
-(without `-p`) changes them. The next `./3_run_navcorr.sh <case>` continues with the next round.
+(without `-p`) changes them. The links in `swp/` are relative, so they move with the files. The
+next `./3_run_navcorr.sh <case>` continues with the next round.
 
 ## 6. Files and units
 
-All the files below are in the case directory, `cases/<case>/`.
+Each case has its own directory, made by Step 1:
+
+```text
+cases/<case>/
+├── DATA_cns_run     # cns_eldo_cai settings of this case (Section 8)
+├── fore/            # fore sweep files (e.g. N43RF-TM), edited in soloiv, and cfac.fore
+├── aft/             # aft sweep files (e.g. N43RF-TS), edited in soloiv, and cfac.aft
+├── swp/             # links to all sweep files in fore/ and aft/
+├── cfradial/        # CfRadial files with the applied cfac, and ray text files (this round)
+├── corrections/     # cns_eldo_cai output (this round)
+└── archive/         # config, logs and results of every round
+```
+
+`cfradial/` and `corrections/` are rebuilt each round; what is kept is in `archive/`. All the
+files below are in the case directory.
 
 | File | Content | Altitude terms | Give to soloiv? |
 |---|---|---|---|
@@ -585,7 +601,7 @@ All the files below are in the case directory, `cases/<case>/`.
 > Files whose names end in `_m` hold the altitude terms (`pressure_alt_corr`, `radar_alt_corr`)
 > in metres. The DORADE correction block that soloiv reads has them in km, so giving an `_m` file
 > to soloiv shifts the altitude correction by a factor of 1000. `range_delay_corr` is in metres
-> in both.
+> in both. Why there are two kinds: [design notes](design_notes.md#altitude-terms-in-m-and-km).
 
 The two antennas are named `N43RF-TM` (fore, tilt +20°) and `N43RF-TS` (aft, tilt −20°) on
 N43RF, and `N42RF-TM` and `N42RF-TS` on N42RF. `cns_eldo_cai` tells them apart from the sign of
@@ -598,34 +614,33 @@ the tilt.
 soloiv applies `CFAC_FILES` when it computes `VR`, but writes the sweep files back with their own
 correction factors (zero here). So `3_run_navcorr.sh` writes the applied sum to the
 `*_correction` variables itself when it converts `swp/` to CfRadial, and `cns_eldo_cai` applies
-those to the aircraft attitude and position. This is right only if every sweep was re-edited with
-`fore/cfac.fore` and `aft/cfac.aft` from the previous round, which is why Step 3 checks it.
+those to the aircraft attitude and position ([how](design_notes.md#passing-the-applied-cfac-to-cns_eldo_cai)).
+This is right only if every sweep was re-edited with `fore/cfac.fore` and `aft/cfac.aft` from the
+previous round, which is why Step 3 checks it.
 
 ### 7.2 Sign of the drift correction
 
 `cns_eldo_cai` solves for a heading error (`D_HEADING` in its log) and writes it as `drift_corr`.
 In `cns_eldo_cai` the heading error turns the beam with the aircraft velocity fixed. In soloiv,
-`drift_corr` turns the track (heading + drift) with the beam fixed. The same angle therefore
-changes the aircraft motion removed from `VR` by the same amount with the opposite sign.
+`drift_corr` turns the track (heading + drift) with the beam fixed: remove-aircraft-motion takes
+the aircraft velocity on the beam from the tilt relative to the track (`dd_ac_vel`). The same
+angle therefore changes the aircraft motion removed from `VR` by the same amount with the
+opposite sign, and with `VDOP = 2` each round of `cns_eldo_cai` sees the drift applied in soloiv
+as a heading error of the same sign.
 
 Written as is, the drift correction doubled every round (0.040, 0.075, 0.149, 0.295, 0.588 and
 1.171° in the first test). `3_run_navcorr.sh` therefore flips the sign of `drift_corr` when it
 saves a round. `corrections/` and `archive/correctionsN/` keep the values as `cns_eldo_cai` wrote
 them. Pitch, rotation and tilt corrections have the same sign in both programs.
 
-### 7.3 Why CfRadial1, and why the files live in fore/ and aft/
-
-soloiv (from `fix/issue-25-editor-bugs`) writes an edit back to the same CfRadial1 file and keeps
-the georeference (AGL altitude, winds) and the correction variables. CfRadial1 is also what
-`readnetcdf_DBZ_VR` reads and RadxConvert writes by default. soloiv saves through a temporary
-file and a rename, which would replace a symbolic link, so the sweep files live in `fore/` and
-`aft/` and `swp/` only links to them.
-
-### 7.4 Version record
+### 7.3 Version record
 
 Each run of `1_prepare_swp.sh` and `3_run_navcorr.sh` appends to `archive/versions.txt` the
 commit and branch of tdr_navcorr, soloiv and Airborne-Radar-QC (marked "uncommitted changes" if a
-checkout has any) and the path of RadxConvert. A checkout with uncommitted changes cannot be
+checkout has any) and the path of RadxConvert (with Homebrew it holds the LROSE version, e.g.
+`.../lrose-core/core-20261006/bin/RadxConvert`). The soloiv entry is the checkout when the round
+runs (`SOLOIV_DIR`, [Section 3.1](#31-software)), which is the one used in soloiv unless it was
+rebuilt in between. A checkout with uncommitted changes cannot be
 rebuilt exactly, so commit the tools before a run whose results you will publish.
 
 ## 8. Default settings (DATA_cns_run)
