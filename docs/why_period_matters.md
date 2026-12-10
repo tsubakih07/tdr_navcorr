@@ -8,6 +8,8 @@ converge after 11 rounds. The difference is not in the radar or the aircraft. C3
 through echo at flight level, and that triggers a bug in `cns_eldo_cai` that makes its
 corrections wrong.
 
+![alt text](img/cfac_convergence.png) ![alt text](img/cfac_convergence_c3.png)
+
 Until the bug is fixed in Airborne-Radar-QC, choose periods flown in clear air at flight level.
 `0_find_period.py` now rejects windows with echo at flight level, and `3_run_navcorr.sh` stops
 when a round is affected.
