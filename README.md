@@ -26,24 +26,24 @@ How to build and link them: [One-time setup](docs/user_guide.md#3-one-time-setup
 
 ```text
 tdr_navcorr/
-├── 0_find_period.py      # step 0: candidate periods of a flight (plot + config lines)
-├── 1_prepare_swp.sh      # step 1: set up one period (case) from its config
-├── 2_prepare_step2.sh    # steps 2 and 4: shell in fore/ or aft/ of a case, for soloiv
-├── 3_run_navcorr.sh      # step 3: one round of navigation correction
-├── 4_select_cfac.sh      # step 5: choose and record the final cfac
-├── list_cases.sh         # all cases and where each one stands
-├── start_over.sh         # delete one case (asks first)
-├── plot_cfac.py          # convergence plot of all rounds (run by step 3)
-├── configs/              # one config per period: case name, RAW files, window, origin
-├── params/               # cns_eldo_cai template, RadxConvert params, all-zero cfac
-├── lib/                  # helpers sourced by the scripts; startup files of the step-2 shell
-├── docs/                 # user guide, design notes, figures
+├── 0_find_period.py        # step 0: candidate periods of a flight (plot + config lines)
+├── 1_prepare_swp.sh        # step 1: set up one period (case) from its config
+├── 2_prepare_solo_edit.sh  # steps 2 and 4: shell in fore/ or aft/ of a case, for soloiv
+├── 3_run_navcorr.sh        # step 3: one round of navigation correction
+├── 4_select_cfac.sh        # step 5: choose and record the final cfac
+├── list_cases.sh           # all cases and where each one stands
+├── start_over.sh           # delete one case (asks first)
+├── plot_cfac.py            # convergence plot of all rounds (run by step 3)
+├── configs/                # one config per period: case name, RAW files, window, origin
+├── params/                 # cns_eldo_cai template, RadxConvert params, all-zero cfac
+├── lib/                    # helpers sourced by the scripts; startup files of the step-2 shell
+├── docs/                   # user guide, design notes, figures
 │
 │   (not tracked by git)
-├── readnetcdf_DBZ_VR -> …   # links to the Airborne-Radar-QC programs
+├── readnetcdf_DBZ_VR -> …     # links to the Airborne-Radar-QC programs
 ├── cns_eldo_cai -> …
-├── periods/<flight>/     # output of 0_find_period.py
-└── cases/<case>/         # working directory and results of each case
+├── periods/<flight>/       # output of 0_find_period.py
+└── cases/<case>/           # working directory and results of each case
 ```
 
 The layout of a case directory is in

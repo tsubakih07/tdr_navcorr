@@ -7,8 +7,8 @@ set -euo pipefail
 #
 # Usage:
 #   cd tdr_navcorr
-#   ./2_prepare_step2.sh <case> fore     # fore radar (e.g. N43RF-TM)
-#   ./2_prepare_step2.sh <case> aft      # aft radar  (e.g. N43RF-TS)
+#   ./2_prepare_solo_edit.sh <case> fore     # fore radar (e.g. N43RF-TM)
+#   ./2_prepare_solo_edit.sh <case> aft      # aft radar  (e.g. N43RF-TS)
 #
 # <case> is the name of the case (its directory cases/<case>/).
 # The radar name for CFAC_FILES is taken from the sweep file names in

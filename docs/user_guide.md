@@ -5,10 +5,11 @@ Applies to tdr_navcorr with case directories (`cases/<case>/`, December 8, 2026)
 updated December 9, 2026.
 
 > [!NOTE]
-> **Status.** The workflow has been tested on one calibration period so far (2024-10-08
-> 09:18–09:28 UTC, N43RF, Hurricane Milton). The sign change of `drift_corr`
-> ([Section 7.2](#72-sign-of-the-drift-correction)) has not yet been checked on N42RF or on
-> other periods.
+> **Status.** The workflow has been tested on one flight so far, 20241008I1 (N43RF, Hurricane
+> Milton): the test period 09:18–09:28 UTC (case `20241008I1_test`) and candidate C3,
+> 09:39–09:49 UTC (case `20241008I1_C3`), which is the example in this guide. The sign change of
+> `drift_corr` ([Section 7.2](#72-sign-of-the-drift-correction)) has not yet been checked on
+> N42RF or on other flights.
 
 tdr_navcorr finds the navigation and pointing corrections (cfac files) for the fore and aft
 antennas of the NOAA P-3 Tail Doppler Radar (TDR) from a short straight-and-level flight
@@ -57,7 +58,7 @@ several periods (for example two legs of a flight) can be worked on side by side
 |---|---|---|---|
 | 0 | `python 0_find_period.py <flight_dir>` | Terminal, then HawkEye or soloiv | Proposes candidate windows of straight-and-level flight with their config values; you look at their sweeps and choose one ([Section 4](#4-choose-a-calibration-period)). |
 | 1 | `./1_prepare_swp.sh configs/<case>.sh` | Terminal | Creates `cases/<case>/`, converts the Sigmet RAW files of the period to CfRadial sweep files, splits them into `fore/` and `aft/`, and writes `DATA_cns_run`. |
-| 2 | `./2_prepare_step2.sh <case> fore`, then `aft` | Terminal, then soloiv (by hand) | Rebuilds the ground-relative velocity `VR` in every sweep (and `SW`, `NCP` in round 1). |
+| 2 | `./2_prepare_solo_edit.sh <case> fore`, then `aft` | Terminal, then soloiv (by hand) | Rebuilds the ground-relative velocity `VR` in every sweep (and `SW`, `NCP` in round 1). |
 | 3 | `./3_run_navcorr.sh <case>` | Terminal | Runs one round of `cns_eldo_cai`, saves it, updates the cumulative cfac and plots all rounds. |
 | 4 | Steps 2 and 3 again | soloiv, then terminal | Applies the latest cumulative cfac in soloiv and tests it in the next round. |
 | 5 | `./4_select_cfac.sh <case> [K "reason"]` | Terminal | Shows a table of all rounds and records the cfac you adopt. |
@@ -77,13 +78,13 @@ cp configs/20241008I1_example.sh configs/<case>.sh   # then edit it (paste the c
 ./1_prepare_swp.sh configs/<case>.sh                 # creates cases/<case>/
 
 # Round 1: rebuild VR in soloiv, fore and aft
-./2_prepare_step2.sh <case> fore   # start soloiv here, run the 5 commands, exit
-./2_prepare_step2.sh <case> aft    # same for aft, exit
+./2_prepare_solo_edit.sh <case> fore   # start soloiv here, run the 5 commands, exit
+./2_prepare_solo_edit.sh <case> aft    # same for aft, exit
 ./3_run_navcorr.sh <case>
 
 # Rounds 2, 3, ...: apply the latest cfac, rebuild VR, run the next round
-./2_prepare_step2.sh <case> fore   # check "Opening cfac file", run the 3 commands, exit
-./2_prepare_step2.sh <case> aft
+./2_prepare_solo_edit.sh <case> fore   # check "Opening cfac file", run the 3 commands, exit
+./2_prepare_solo_edit.sh <case> aft
 ./3_run_navcorr.sh <case>          # repeat until the corrections are close to zero
 
 ./4_select_cfac.sh <case>                  # table of all rounds
@@ -182,7 +183,7 @@ whether the rain is light enough, is for you to judge in the sweeps.
 
 ```bash
 cd ~/git/tdr_navcorr
-~/miniconda3/envs/noaa_tdr/bin/python 0_find_period.py ~/git/noaa_tdr/data/raw/TDR/Milton/20241008H1
+~/miniconda3/envs/noaa_tdr/bin/python 0_find_period.py data/raw/TDR/Milton/20241008I1
 ```
 
 The argument is the flight directory. The script reads the CfRadial sweep files of the whole
@@ -229,11 +230,12 @@ Output, in `periods/<flight>/` (not tracked by git):
   window), and the HawkEye commands of 4.2.
 - **`C<k>_fore.txt`, `C<k>_aft.txt`**: the sweep files of candidate k.
 
-![Candidate calibration periods for flight 20241008H1](img/find_period_20241008H1.png)
+![Candidate calibration periods for flight 20241008I1](img/candidates.png)
 
-*Figure 4. `candidates.png` for flight 20241008H1 (N42RF). Four windows (C1–C4) meet all
-conditions: the outbound leg at 4.5 km (C1) and three legs of the pattern at 2.5 km. The dips
-in altitude are the eye penetrations.*
+*Figure 4. `candidates.png` for flight 20241008I1 (N43RF). 34 of 329 windows meet all
+conditions, and five candidates do not overlap: two on the outbound leg at 7.1 km with no rain
+(C1, C2) and three legs at 2.5–3.1 km (C3–C5). C3, 09:39–09:49 UTC at 3.1 km, is the period
+of the examples in this guide (case `20241008I1_C3`).*
 
 To test a window of your own, for example after shifting a candidate in 4.2, give its start:
 
@@ -242,9 +244,9 @@ To test a window of your own, for example after shifting a candidate in 4.2, giv
 ```
 
 This prints the values of that window with `ok`/`FAIL` for each condition, and marks it dashed in
-the plot. For example, the window of the first test period (2024-10-08 09:18–09:28) fails
-three conditions: a turn of about 8° at 09:24 (roll down to −7°), and the start of a descent at
-09:27 (211 m within the window).
+the plot. For example, the window of the first test period of flight 20241008I1 (09:18–09:28,
+case `20241008I1_test`) fails three conditions: a turn of about 8° at 09:24 (|roll| up to 8.6°),
+and the start of a descent at 09:27 (211 m within the window).
 
 ### 4.2 Look at the candidates in HawkEye or soloiv
 
@@ -262,8 +264,8 @@ Before you choose a candidate, look at its sweeps, fore and aft:
 **HawkEye.** `candidates.txt` gives the commands for each candidate:
 
 ```bash
-HawkEye -f $(cat periods/20241008H1/C1_fore.txt)
-HawkEye -f $(cat periods/20241008H1/C1_aft.txt)
+HawkEye -f $(cat periods/20241008I1/C3_fore.txt)
+HawkEye -f $(cat periods/20241008I1/C3_aft.txt)
 ```
 
 Step through the sweeps; HawkEye shows the time and the position (latitude, longitude, altitude)
@@ -289,22 +291,24 @@ Copy the example config and edit it, or paste the config lines of the candidate 
 cp configs/20241008I1_example.sh configs/<case>.sh
 ```
 
+For candidate C3 of flight 20241008I1 (Figure 4), the example of this guide:
+
 ```bash
-BASE_DIR="${HOME}/git/noaa_tdr"              # holds data/raw/TDR
-CASE="20241008I1_example"                    # name of the case -> cases/<CASE>/
+BASE_DIR="${HOME}/git/tdr_navcorr"           # holds data/raw/TDR
+CASE="20241008I1_C3"                         # name of the case -> cases/<CASE>/
 RAW_DIRS=(                                   # Sigmet RAW files
     "${BASE_DIR}/data/raw/TDR/Milton/20241008I1/TM"
     "${BASE_DIR}/data/raw/TDR/Milton/20241008I1/TS"
 )
-START_TIME="2024-10-08 09:18:00"             # UTC
-END_TIME="2024-10-08 09:28:00"
-LAT_ORIGIN="24.87"                           # approx. lat/lon of the period
-LON_ORIGIN="-87.06"
+START_TIME="2024-10-08 09:39:00"             # UTC
+END_TIME="2024-10-08 09:49:00"
+LAT_ORIGIN="23.95"                           # approx. lat/lon of the period
+LON_ORIGIN="-89.12"
 ```
 
 `CASE` names the case directory, so it must be a single directory name (letters, digits, `.`,
 `_`, `-`), and each period needs its own. For several legs of one flight, use names such as
-`20241008H1_leg1` and `20241008H1_leg2`. `TM` holds the fore antenna (tilt +20°) and `TS` the
+`20241008I1_C1` and `20241008I1_C3`. `TM` holds the fore antenna (tilt +20°) and `TS` the
 aft antenna (tilt −20°). Times are UTC in the form `YYYY-MM-DD hh:mm:ss`. Then run:
 
 ```bash
@@ -315,7 +319,7 @@ The script:
 
 1. creates the case directory `cases/<case>/`; all the paths below are inside it;
 2. selects the Sigmet RAW files whose file-name time falls in the window (for example
-   `3TM241008091844.RAW8KRZ` is 2024-10-08 09:18:44 UTC);
+   `3TM241008093902.RAW8L0R` is 2024-10-08 09:39:02 UTC);
 3. converts them to CfRadial sweep files and moves the fore sweeps to `fore/` and the aft sweeps
    to `aft/`;
 4. links all sweep files into `swp/`;
@@ -336,7 +340,7 @@ settings in `cases/<case>/DATA_cns_run` ([Section 8](#8-default-settings-data_cn
 
 Do this for the fore antenna, then for the aft antenna.
 
-1. Run `./2_prepare_step2.sh <case> fore`. It opens a new shell in `cases/<case>/fore/` and
+1. Run `./2_prepare_solo_edit.sh <case> fore`. It opens a new shell in `cases/<case>/fore/` and
    prints the case, the radar name, taken from the sweep file names, and the commands. The
    prompt of that shell starts with `[navcorr <case> fore]`, so that shells of different cases
    are not mixed up. In round 1 there is no cfac file yet, so `CFAC_FILES` is left unset.
@@ -348,7 +352,7 @@ Do this for the fore antenna, then for the aft antenna.
 5. To check, right-click and choose **Parameters + Colors**: `VG`, `VR`, `SW` and `NCP` should
    be listed (Figure 1b).
 6. Close soloiv and type `exit`. You are back in tdr_navcorr, and `CFAC_FILES` is gone with that
-   shell. Repeat with `./2_prepare_step2.sh <case> aft`.
+   shell. Repeat with `./2_prepare_solo_edit.sh <case> aft`.
 
 ![soloiv right-click menu with the Editor entry](img/soloiv_menu.png)
 ![soloiv Parameters and Colors window listing VG, VR, SW and NCP](img/soloiv_parameters.png)
@@ -364,7 +368,7 @@ Last Sweep set Start Time 0 and Stop Time −1, so OK Do It! applies the command
 > [!NOTE]
 > `VR` must be ground-relative, with the aircraft motion removed: the default `DATA_cns_run`
 > uses `VDOP = 2`, which takes `VR` as it is. The navigation code reads the fields `DBZ`, `VR`,
-> `SW` and `NCP`. Always edit in `fore/` and `aft/`, where `2_prepare_step2.sh` starts the
+> `SW` and `NCP`. Always edit in `fore/` and `aft/`, where `2_prepare_solo_edit.sh` starts the
 > shell, not through the links in `swp/` ([why](design_notes.md#sweep-files-cfradial1-in-fore-and-aft)).
 
 ### Step 3: Run one round
@@ -395,30 +399,33 @@ found in each round, which should fall toward zero. The lower panels show the cu
 after each round, which should settle. Angles are in degrees; range delay and altitude are in
 metres.
 
-![Convergence plot of the cfac corrections over ten rounds, fore and aft, with the cumulative cfac below](img/cfac_convergence.png)
+![Convergence plot of the cfac corrections over eleven rounds, fore and aft, with the cumulative cfac below](img/cfac_convergence.png)
 
-*Figure 3. Convergence plot (`archive/cfac_convergence.png`) for the test period, 2024-10-08
-09:18–09:28 UTC (Hurricane Milton, N43RF). Rounds 1–6 were run before the drift-sign fix, so the
-drift correction doubled each round and its sum reached 2.3°. Round 7 removed it, and by rounds
-9–10 the corrections are close to zero.*
+*Figure 3. Convergence plot (`archive/cfac_convergence.png`) for case `20241008I1_C3`,
+2024-10-08 09:39–09:49 UTC (flight 20241008I1, N43RF, Hurricane Milton), 11 rounds. The range
+delay and altitude corrections fall from −163 to −173 m and −126 m in round 1 to about 1–3 m in
+round 4, then swing between −12 and +14 m. The drift correction stays below 0.01° from round 4
+on and its sum settles at 0.244°. The rotation-angle correction of the fore antenna stays at
++0.04 to +0.07° in every round from round 4 on, so its sum keeps growing (0.838° after
+round 11).*
 
 The script also prints the corrections of the round, fore and aft side by side. Excerpt from
-round 10 of the test period (`...` stands for lines that are 0.000):
+round 11 of case `20241008I1_C3` (`...` stands for lines that are 0.000):
 
 ```text
-Case 20241008I1_test, round 10 corrections (cases/20241008I1_test/archive/cfac.*10):
+Case 20241008I1_C3, round 11 corrections (cases/20241008I1_C3/archive/cfac.*11):
   ...
-  fore: range_delay_corr       =   3.437 aft: range_delay_corr       =   3.436
+  fore: range_delay_corr       =  -2.916 aft: range_delay_corr       =  -4.702
   ...
-  fore: pressure_alt_corr      =   2.550 aft: pressure_alt_corr      =   2.550
+  fore: pressure_alt_corr      =  -2.891 aft: pressure_alt_corr      =  -2.891
   ...
-  fore: pitch_corr             =  -0.004 aft: pitch_corr             =  -0.004
+  fore: pitch_corr             =   0.029 aft: pitch_corr             =   0.029
   fore: drift_corr             =   0.000 aft: drift_corr             =   0.000
-  fore: rot_angle_corr         =  -0.001 aft: rot_angle_corr         =  -0.004
-  fore: tilt_corr              =   0.003 aft: tilt_corr              =   0.003
+  fore: rot_angle_corr         =   0.040 aft: rot_angle_corr         =   0.026
+  fore: tilt_corr              =  -0.026 aft: tilt_corr              =  -0.017
 
-Cumulative cfac (in cases/20241008I1_test/):
-  archive/cfac.fore10_total_m, archive/cfac.aft10_total_m (m);
+Cumulative cfac (in cases/20241008I1_C3/):
+  archive/cfac.fore11_total_m, archive/cfac.aft11_total_m (m);
   for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft.
 ```
 
@@ -430,7 +437,7 @@ Cumulative cfac (in cases/20241008I1_test/):
 
 ### Step 4: Apply the corrections and repeat
 
-1. Run `./2_prepare_step2.sh <case> fore`. `CFAC_FILES` now names `cfac.fore` in
+1. Run `./2_prepare_solo_edit.sh <case> fore`. `CFAC_FILES` now names `cfac.fore` in
    `cases/<case>/fore/`, the cumulative cfac written by the last round of that case.
 2. Start soloiv from that shell. When it reads the sweeps it must print
    `Opening cfac file: cfac.fore`. If it does not, the cfac is **not** applied: soloiv says
@@ -438,7 +445,7 @@ Cumulative cfac (in cases/20241008I1_test/):
    radar name.
 3. In the Editor, run the first three commands on all sweeps: `copy VEL to VG`,
    `remove-aircraft-motion in VG`, `copy VG to VR`.
-4. Close soloiv, type `exit`, and do the same with `./2_prepare_step2.sh <case> aft`.
+4. Close soloiv, type `exit`, and do the same with `./2_prepare_solo_edit.sh <case> aft`.
 5. Run `./3_run_navcorr.sh <case>`.
 
 > [!IMPORTANT]
@@ -447,9 +454,10 @@ Cumulative cfac (in cases/20241008I1_test/):
 > any sweep file in `fore/` or `aft/` has not changed since the previous round.
 
 **When to stop.** Stop when the corrections of a round are close to zero and the cumulative
-values in the lower panels have settled. In the test period, after the drift fix the largest
-angle correction fell to about 0.003° (rounds 9–10), while the range-delay and altitude
-corrections kept moving by a few metres from round to round. There is no fixed threshold yet
+values in the lower panels have settled. In case `20241008I1_C3` the largest angle correction
+fell to about 0.05° by round 6 and stayed near it (0.112° in round 9, 0.040° in round 11), while
+the range-delay and altitude corrections kept moving by 3–14 m from round to round. There is no
+fixed threshold yet
 ([Section 10](#10-known-issues-and-open-questions)).
 
 ### Step 5: Choose the final cfac
@@ -471,28 +479,29 @@ This prints one row per round:
   misfits that `cns_eldo_cai` found with the applied cfac;
 - `*`: the smallest value in each column. The choice is yours.
 
-Example for the test period:
+Example for case `20241008I1_C3`:
 
 ```text
 round  cfac applied                angle  range_delay       alt  dZsurf_sd  VDOPsurf_sd
                                    (deg)          (m)       (m)        (m)        (m/s)
-    1  zero                       0.425      244.780   143.547    196.208        1.474
-    2  round 1                    0.075        2.157     0.995    183.623        1.381
-    3  sum of rounds 1-2          0.149        2.043     1.327    184.641        1.393
-    4  sum of rounds 1-3          0.295        3.992     3.060    183.526        1.461
-    5  sum of rounds 1-4          0.588        3.760     2.460    184.578        1.692
-    6  sum of rounds 1-5          1.171        6.274     3.531    183.386        2.409
-    7  sum of rounds 1-6          2.276        4.954     0.213*   184.190        3.989
-    8  sum of rounds 1-7          0.133       10.151     2.305    182.056*       1.388
-    9  sum of rounds 1-8          0.003*       1.218*    0.881    184.416        1.377*
-   10  sum of rounds 1-9          0.004        3.437     2.550    183.377        1.377*
+    1  zero                       0.260      172.651   125.655    221.706        1.271
+    2  round 1                    0.189       41.110    29.718    216.152*       1.135
+    3  sum of rounds 1-2          0.115       30.858    21.321    217.860        1.138
+    4  sum of rounds 1-3          0.074        3.281*    1.034*   218.798        1.129
+    5  sum of rounds 1-4          0.070       10.582     4.674    219.770        1.128*
+    6  sum of rounds 1-5          0.055        6.423     3.238    219.215        1.130
+    7  sum of rounds 1-6          0.053       13.506     8.759    219.747        1.129
+    8  sum of rounds 1-7          0.050        8.222     4.869    219.941        1.132
+    9  sum of rounds 1-8          0.112        6.421     4.578    219.769        1.139
+   10  sum of rounds 1-9          0.047       11.521     7.617    221.728        1.138
+   11  sum of rounds 1-10         0.040*       4.702     2.891    223.354        1.144
 ```
 
-Rounds 1–6 in this example were run before the drift-sign fix, which is why the `angle` column
-doubles up to round 6 and `VDOPsurf_sd` grows with it. To record a choice:
+Here no round is smallest in every column: round 4 has the smallest range-delay and altitude
+corrections, round 11 the smallest angle correction. To record a choice, for example:
 
 ```bash
-./4_select_cfac.sh 20241008I1_test 9 "smallest corrections; round 10 agrees"
+./4_select_cfac.sh 20241008I1_C3 11 "smallest angle correction; range delay and altitude within 5 m"
 ```
 
 This writes the cfac tested in that round, in DORADE units (altitude terms in km), to
@@ -515,8 +524,8 @@ A new period does not disturb the cases already there. Give its config its own `
 Step 1:
 
 ```bash
-cp configs/20241008I1_example.sh configs/20241008H1.sh   # set CASE, RAW_DIRS, window, origin
-./1_prepare_swp.sh configs/20241008H1.sh
+cp configs/20241008I1_example.sh configs/20241008I1_C1.sh   # paste the config lines of C1
+./1_prepare_swp.sh configs/20241008I1_C1.sh
 ```
 
 Then work on each case with its own name, in any order: for example, rebuild `VR` for one case
@@ -532,7 +541,8 @@ To see where each case stands:
 
 ```text
 case                   window (UTC)                   rounds final  next
-20241008H1             2024-10-08 …                        0     -  soloiv: fore aft
+20241008I1_C1          2024-10-08 08:34:00-08:44:00        0     -  soloiv: fore aft
+20241008I1_C3          2024-10-08 09:39:00-09:49:00       11     -  soloiv: fore aft
 20241008I1_test        2024-10-08 09:18:00-09:28:00       10     -  soloiv: fore aft
 ```
 
@@ -629,8 +639,8 @@ opposite sign, and with `VDOP = 2` each round of `cns_eldo_cai` sees the drift a
 as a heading error of the same sign.
 
 Written as is, the drift correction doubled every round (0.040, 0.075, 0.149, 0.295, 0.588 and
-1.171° in the first test). `3_run_navcorr.sh` therefore flips the sign of `drift_corr` when it
-saves a round. `corrections/` and `archive/correctionsN/` keep the values as `cns_eldo_cai` wrote
+1.171° in rounds 1–6 of the first test, case `20241008I1_test`). `3_run_navcorr.sh` therefore
+flips the sign of `drift_corr` when it saves a round. `corrections/` and `archive/correctionsN/` keep the values as `cns_eldo_cai` wrote
 them. Pitch, rotation and tilt corrections have the same sign in both programs.
 
 ### 7.3 Version record
@@ -681,15 +691,15 @@ fills it from `SQI`.
 | `# Warning: no Sigmet RAW directory …` in the config lines | The flight directory has no `TM/` or `TS/` with the RAW files. Set `RAW_DIRS` in the config by hand. |
 | `Error: K field(s) missing in the sweep files:` | Step 2 has not been done on the files listed. Run it on all sweeps of both antennas. |
 | `Error: readnetcdf_DBZ_VR wrote K of M text files` | See `cases/<case>/cfradial/readnetcdf.log`; the program stops at the first missing variable. `No variable named eastward_wind found` means an older soloiv dropped the winds: rebuild soloiv. |
-| `Error: K of M sweep files in cases/<case>/fore/ (aft/) not changed since round N:` | The cfac of the previous round was not applied to all sweeps of that antenna. Apply it with `./2_prepare_step2.sh <case> fore` (or `aft`), or use `--force`. |
+| `Error: K of M sweep files in cases/<case>/fore/ (aft/) not changed since round N:` | The cfac of the previous round was not applied to all sweeps of that antenna. Apply it with `./2_prepare_solo_edit.sh <case> fore` (or `aft`), or use `--force`. |
 | `Error: case <case> is already set up` (Step 1) | The config's `CASE` names a case that exists. Give a new period its own `CASE`, or delete the case with `./start_over.sh <case>` to redo it. |
 | `Error: no case '<case>'` | There is no `cases/<case>/`. The message lists the cases; so does `./list_cases.sh`. |
-| `Error: this is already the step-2 shell of …` | `2_prepare_step2.sh` was run inside a step-2 shell. Type `exit` first. |
+| `Error: this is already the step-2 shell of …` | `2_prepare_solo_edit.sh` was run inside a step-2 shell. Type `exit` first. |
 | `Warning: … holds working directories of the old layout` | Move them into a case directory ([Step 6](#step-6-work-on-several-periods)). |
 | `Error: cannot get one radar name from the sweep file names` | `fore/` or `aft/` holds files of more than one radar, or names not in the form `cfrad.<start>_to_<end>_<radar>_<scan>.nc`. |
 | `Error: no raw files between …` | Check `RAW_DIRS` and the window (UTC). Files are selected by the time in the Sigmet file name. |
 | `Error: cns_eldo_cai failed` | See `cases/<case>/corrections/cns_eldo_cai.log`. Check the date, time window and origin in `cases/<case>/DATA_cns_run`. |
-| soloiv: `Unable to open cfac.fore` | `CFAC_FILES` names a file that is not there. Start soloiv from the shell that `2_prepare_step2.sh` opens. |
+| soloiv: `Unable to open cfac.fore` | `CFAC_FILES` names a file that is not there. Start soloiv from the shell that `2_prepare_solo_edit.sh` opens. |
 | soloiv does not print `Opening cfac file` (round 2 on) | The radar name in `CFAC_FILES` does not match the files, so no cfac was applied. Quit soloiv and check the name. |
 | `Warning: no python with matplotlib found` | Set `PYTHON=/path/to/python`. The round itself was saved. |
 
@@ -710,14 +720,15 @@ fills it from `SQI`.
 - **Legs over the ocean.** The default settings assume that the surface Doppler velocity is zero,
   but the sea surface moves, especially in a hurricane. Cai et al. (2018) recommend dropping that
   condition over the ocean and using the surface height together with the in-situ wind instead
-  (weights 1, 0, 1). Before switching, look at the in-situ comparison in `cns_eldo_caiN.log`: in
-  rounds 9–10 of the test period, some aft sweeps showed mean differences of about −14 to
-  −17 m/s, which should be understood first.
+  (weights 1, 0, 1). Before switching, look at the in-situ comparison in `cns_eldo_caiN.log`
+  (`dVINSITU`): in round 11 of case `20241008I1_C3`, the mean difference per sweep was −6.6 to
+  −0.2 m/s fore and −1.5 to +3.8 m/s aft. Why the two antennas differ should be understood
+  first.
 - **When to stop.** There is no fixed threshold for "close to zero". Record your reason with
   `4_select_cfac.sh` so that choices can be compared across periods.
-- **Large first-round corrections.** In the test period the range delay (about −244 m fore,
-  −197 m aft) and the aircraft altitude (about −143 m) took almost all of their final value in
-  round 1. Whether the `altitude` variable is pressure or GPS altitude matters for these terms;
+- **Large first-round corrections.** In case `20241008I1_C3` the range delay (about −173 m fore,
+  −163 m aft) and the aircraft altitude (about −126 m) took most of their value after 11 rounds
+  (−203 m, −213 m and −162 m) in round 1. Whether the `altitude` variable is pressure or GPS altitude matters for these terms;
   comparing `altitude` with `altitude_agl` over the ocean would tell.
 
 ## 11. References

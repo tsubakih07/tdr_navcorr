@@ -14,7 +14,7 @@ set -euo pipefail
 #   window   START_TIME - END_TIME of its config (UTC)
 #   rounds   rounds of 3_run_navcorr.sh saved in archive/
 #   final    round adopted with 4_select_cfac.sh ("-" if none)
-#   next     soloiv: fore aft  the soloiv step (./2_prepare_step2.sh) is
+#   next     soloiv: fore aft  the soloiv step (./2_prepare_solo_edit.sh) is
 #                              still to do on these radars: some of their
 #                              sweep files have not changed since step 1
 #                              or the last round

@@ -1,4 +1,4 @@
-# Startup file of the shell that 2_prepare_step2.sh opens (bash, with
+# Startup file of the shell that 2_prepare_solo_edit.sh opens (bash, with
 # --rcfile): read your own ~/.bashrc, then start the prompt with
 # [navcorr <case> fore|aft].
 if [[ -f ~/.bashrc ]]; then

@@ -401,8 +401,9 @@ SERIES = ["#257de0", "#f47230"]          # categorical slots 1-2
 TRACK = "#9c9c9c"
 PASS_BAND, PASS_LINE = "#e3effc", "#9dc8f7"
 CAND_BAND, CAND_LINE = "#b6d5f8", "#1b64be"
-RAMP = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"]
-DBZ_LEVELS = [-10, 0, 10, 20, 30, 40, 50, 60]
+RAMP = ["#e0ffff", "#aaffff", "#55a0ff", "#7ee55b", "#4ecc43", "#2eb239",
+        "#ffff66", "#ffcc66", "#ff884c", "#cc3d3d", "#ed00ed", "#8967cd"]
+DBZ_LEVELS = list(range(0, 61, 5))       # 0-60 dBZ every 5 dBZ: 12 bins, one per RAMP color
 
 
 def to_dt(s):
@@ -589,6 +590,7 @@ def plot(sw, crit, starts, vals, ok, cands, check, flight, out_png):
     prof = sw["profile"].astype(float)
     hgrid = (H_BOT + (np.arange(N_H) + 0.5) * H_STEP) / 1e3
     cmap = ListedColormap(RAMP)
+    cmap.set_under("lightgray")
     norm = BoundaryNorm(DBZ_LEVELS, cmap.N, extend="neither")
     order = np.argsort(t)
     pm = ax_cur.pcolormesh(x[order], hgrid, prof[order].T, cmap=cmap, norm=norm,

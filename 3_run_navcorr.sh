@@ -32,7 +32,7 @@ set -euo pipefail
 #   5. plot_cfac.py -> archive/cfac_convergence.png
 #
 # Then in soloiv, for each of fore/ and aft/:
-#   ./2_prepare_step2.sh <case> fore   (or aft), start soloiv from the
+#   ./2_prepare_solo_edit.sh <case> fore   (or aft), start soloiv from the
 #   new shell, copy VEL to VG / remove-aircraft-motion in VG /
 #   copy VG to VR, then type `exit`
 # and run this script again until the values are close to zero.
@@ -103,7 +103,7 @@ if [[ $PREV -ge 1 && $FORCE -eq 0 ]]; then
             echo "Error: $n_old of $total sweep files in cases/$CASE/$dir/ not changed since round $PREV:"
             head -3 <<< "$old" | sed 's/^/    /'
             [[ $n_old -gt 3 ]] && echo "    ..."
-            echo "  Apply $dir/cfac.$dir in solo to all sweeps: ./2_prepare_step2.sh $CASE $dir"
+            echo "  Apply $dir/cfac.$dir in solo to all sweeps: ./2_prepare_solo_edit.sh $CASE $dir"
             stale=1
         fi
     done
@@ -177,7 +177,7 @@ if [[ -n "$missing" ]]; then
     echo "Error: $n_missing field(s) missing in the sweep files:"
     printf '%s' "$missing" | head -5
     if [[ $n_missing -gt 5 ]]; then echo "    ..."; fi
-    echo "Do the solo step on all sweeps: ./2_prepare_step2.sh $CASE fore (and aft)."
+    echo "Do the solo step on all sweeps: ./2_prepare_solo_edit.sh $CASE fore (and aft)."
     exit 1
 fi
 
@@ -318,8 +318,8 @@ else
 fi
 echo "------------------------------------------------------------"
 echo "Next: in soloiv, on all sweeps of each radar"
-echo "  fore: ./2_prepare_step2.sh $CASE fore   (start soloiv from the new shell)"
-echo "  aft:  ./2_prepare_step2.sh $CASE aft"
+echo "  fore: ./2_prepare_solo_edit.sh $CASE fore   (start soloiv from the new shell)"
+echo "  aft:  ./2_prepare_solo_edit.sh $CASE aft"
 echo "  copy VEL to VG / remove-aircraft-motion in VG / copy VG to VR, then exit"
 echo "then ./3_run_navcorr.sh $CASE again until the values are close to zero,"
 echo "and choose the final cfac with ./4_select_cfac.sh $CASE."

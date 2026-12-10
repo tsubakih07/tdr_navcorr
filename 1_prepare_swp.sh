@@ -28,7 +28,7 @@ set -euo pipefail
 # are in fore/ and aft/, where soloiv edits them, and swp/ only links to
 # them.
 #
-# Next: initial correction in soloiv (./2_prepare_step2.sh <case> fore,
+# Next: initial correction in soloiv (./2_prepare_solo_edit.sh <case> fore,
 # then aft), then ./3_run_navcorr.sh <case>
 # ============================================================
 
@@ -191,7 +191,7 @@ Step 1: Completed. Case directory: cases/$CASE/
     cases/$CASE/DATA_cns_run
 
 Step 2: initial navigation correction in soloiv, on all sweeps in fore/ and aft/.
-    Run ./2_prepare_step2.sh $CASE fore (then aft), start soloiv from the
+    Run ./2_prepare_solo_edit.sh $CASE fore (then aft), start soloiv from the
     new shell, and run:
     copy VEL to VG
     remove-aircraft-motion in VG

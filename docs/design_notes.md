@@ -27,7 +27,7 @@ only links to them, from which `3_run_navcorr.sh` reads the edited files. The li
 soloiv applies the cfac file named by the environment variable `CFAC_FILES` (for example
 `CFAC_FILES="N43RF-TM > cfac.fore"`) and looks for that file in the directory it is started from.
 A script cannot change the directory or the environment of the shell that runs it, so
-`2_prepare_step2.sh` opens a new shell in `cases/<case>/fore/` or `aft/` with `CFAC_FILES`
+`2_prepare_solo_edit.sh` opens a new shell in `cases/<case>/fore/` or `aft/` with `CFAC_FILES`
 exported. Typing `exit` ends that shell and `CFAC_FILES` with it; left set, `CFAC_FILES` would
 make soloiv look for a cfac file wherever it is started.
 

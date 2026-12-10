@@ -7,8 +7,8 @@
 # The window below is only an example.
 # ============================================================
 
-# noaa_tdr checkout that holds data/raw/TDR (input Sigmet RAW files)
-BASE_DIR="${HOME}/git/noaa_tdr"
+# tdr_navcorr checkout that holds data/raw/TDR (input Sigmet RAW files)
+BASE_DIR="${HOME}/git/tdr_navcorr"
 
 CASE="20241008I1_test"
 

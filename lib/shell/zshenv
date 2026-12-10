@@ -1,4 +1,4 @@
-# .zshenv of the shell that 2_prepare_step2.sh opens (zsh). The script
+# .zshenv of the shell that 2_prepare_solo_edit.sh opens (zsh). The script
 # copies this file to a directory of its own and points ZDOTDIR to it,
 # so that zsh also reads the .zshrc there (lib/shell/zshrc).
 # Here: read your own .zshenv, as zsh would.
