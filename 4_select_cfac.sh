@@ -14,18 +14,21 @@ set -euo pipefail
 # paths below are in that directory.
 #
 # The corrections of round K (archive/cfac.*K) are the errors that
-# cns_eldo_cai still finds with the cfac applied in soloiv before that
-# round: the sum of rounds 1..K-1 (none for K = 1). Following the guide,
-# adopt the cfac whose corrections came out closest to zero: choose
-# round K, and this script writes the sum of rounds 1..K-1, in DORADE
-# units (altitude terms in km), to
+# cns_eldo_cai still finds with the cfac applied in step 2 before that
+# round (./2_hawkedit_vr.sh): the sum of rounds 1..K-1 (none for
+# K = 1). Following the guide, adopt the cfac whose corrections came
+# out closest to zero: choose round K, and this script writes the sum of
+# rounds 1..K-1, in DORADE units (altitude terms in km), to
 #   archive/selected/cfac.fore, archive/selected/cfac.aft
 # and records the choice in archive/selected/selection.txt (and one line
 # per choice in archive/selected/history.txt).
 #
 # The latest sum (fore/cfac.fore, aft/cfac.aft after round N) has not
-# been tested by a round yet. To adopt it, apply it in soloiv and run
+# been tested by a round yet. To adopt it, run ./2_hawkedit_vr.sh and
 # ./3_run_navcorr.sh once more; it is then round N+1.
+#
+# ./run_navcorr.sh <case> --select calls this script with the first of
+# the rounds in a row that were within its tolerances.
 # ============================================================
 
 NAV_DIR="$(cd "$(dirname "$0")" && pwd)"

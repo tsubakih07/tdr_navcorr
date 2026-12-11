@@ -2,7 +2,8 @@
 
 Navigation and pointing corrections (cfac) for the NOAA P-3 Tail Doppler Radar.
 Applies to tdr_navcorr with case directories (`cases/<case>/`, December 8, 2026) and later. Last
-updated December 10, 2026.
+updated December 10, 2026. This is the guide of branch `hawkedit`, where HawkEdit rebuilds the
+Doppler velocity between rounds; the guide of the soloiv flow is on branch `main`.
 
 > [!NOTE]
 > **Status.** The workflow has been tested on calibration legs of one flight so far,
@@ -12,13 +13,20 @@ updated December 10, 2026.
 > flight level ([why the choice of calibration leg matters](why_period_matters.md)). The sign
 > change of `drift_corr` ([Section 7.2](#72-sign-of-the-drift-correction)) has not yet been
 > checked on N42RF or on other flights.
+>
+> **HawkEdit step.** Checked against soloiv on case `20241008I1_C1` in a Linux workspace with
+> LROSE 20261006: the same `VR` to within one 0.01 m/s step, and the same corrections
+> ([verification](hawkedit_verification.md)). Not yet run on macOS: run
+> `tests/check_hawkedit.sh 20241008I1_C1` once before you rely on it
+> ([Section 3.2](#32-check)).
 
 tdr_navcorr finds the navigation and pointing corrections (cfac files) for the fore and aft
 antennas of the NOAA P-3 Tail Doppler Radar (TDR) from a *calibration leg*: a short stretch,
 about 10 minutes, of straight-and-level flight on one leg of the flight. The scripts wrap the
 navigation code of [Airborne-Radar-QC](https://github.com/mmbell/Airborne-Radar-QC) and keep
-track of the rounds, the sums and the units. The only manual part is rebuilding the Doppler
-velocity in soloiv between rounds.
+track of the rounds, the sums and the units. Between rounds, HawkEdit (LROSE) rebuilds the Doppler
+velocity from the command line, so `run_navcorr.sh` runs all the rounds of a calibration leg in
+one command. Choosing the calibration leg and the final cfac is left to you.
 
 This guide walks through one calibration leg from start to finish, then explains the files,
 the default settings and the common errors. The [design notes](design_notes.md) explain why the
@@ -48,8 +56,9 @@ with zero. From the misfits it solves for the errors in tilt, rotation angle, pi
 range delay and aircraft altitude. Tilt, rotation angle and range delay are solved separately
 for the fore and aft antennas.
 
-The correction is iterative. Each round finds the errors that remain with the cfac applied in
-soloiv before it, and the cfac for the next round is the sum of all rounds so far. You repeat
+The correction is iterative. Each round finds the errors that remain with the cfac applied
+before it (by HawkEdit, when it rebuilds the Doppler velocity), and the cfac for the next round is
+the sum of all rounds so far. You repeat
 rounds until the corrections are close to zero, then adopt the cfac that tested best.
 
 Each calibration leg is a *case*, named by `CASE` in its config. A case has its own working
@@ -61,9 +70,9 @@ can be worked on side by side.
 |---|---|---|---|
 | 0 | `python 0_find_period.py <flight_dir>` | Terminal, then HawkEye or soloiv | Proposes candidate calibration legs with their config values; you look at their sweeps and choose one ([Section 4](#4-choose-a-calibration-leg)). |
 | 1 | `./1_prepare_swp.sh configs/<case>.sh` | Terminal | Creates `cases/<case>/`, converts the Sigmet RAW files of the calibration leg to CfRadial sweep files, splits them into `fore/` and `aft/`, and writes `DATA_cns_run`. |
-| 2 | `./2_prepare_solo_edit.sh <case> fore`, then `aft` | Terminal, then soloiv (by hand) | Rebuilds the ground-relative velocity `VR` in every sweep (and `SW`, `NCP` in round 1). |
+| 2 | `./2_hawkedit_vr.sh <case>` | Terminal | HawkEdit rebuilds the ground-relative velocity `VR` (and `SW`, `NCP`) of every sweep, fore and aft, with the cfac of the round. |
 | 3 | `./3_run_navcorr.sh <case>` | Terminal | Runs one round of `cns_eldo_cai`, saves it, updates the cumulative cfac and plots all rounds. |
-| 4 | Steps 2 and 3 again | soloiv, then terminal | Applies the latest cumulative cfac in soloiv and tests it in the next round. |
+| 4 | `./run_navcorr.sh <case>` | Terminal | Repeats steps 2 and 3 until the corrections settle, then shows the table of step 5. |
 | 5 | `./4_select_cfac.sh <case> [K "reason"]` | Terminal | Shows a table of all rounds and records the cfac you adopt. |
 | 6 | `./list_cases.sh`, `./start_over.sh <case>` | Terminal | Lists all cases and where each stands; deletes one case to redo it. |
 
@@ -81,18 +90,10 @@ HawkEye -f $(cat periods/<flight>/C1_fore.txt)
 cp configs/20241008I1_example.sh configs/<case>.sh   # then edit it (paste the config lines)
 ./1_prepare_swp.sh configs/<case>.sh                 # creates cases/<case>/
 
-# Round 1: rebuild VR in soloiv, fore and aft
-./2_prepare_solo_edit.sh <case> fore   # start soloiv here, run the 5 commands, exit
-./2_prepare_solo_edit.sh <case> aft    # same for aft, exit
-./3_run_navcorr.sh <case>
+# All rounds: HawkEdit rebuilds VR, cns_eldo_cai finds the corrections, until they settle
+./run_navcorr.sh <case>
 
-# Rounds 2, 3, ...: apply the latest cfac, rebuild VR, run the next round
-./2_prepare_solo_edit.sh <case> fore   # check "Opening cfac file", run the 3 commands, exit
-./2_prepare_solo_edit.sh <case> aft
-./3_run_navcorr.sh <case>          # repeat until the corrections are close to zero
-
-./4_select_cfac.sh <case>                  # table of all rounds
-./4_select_cfac.sh <case> <K> "<reason>"   # record the final cfac
+./4_select_cfac.sh <case> <K> "<reason>"   # record the final cfac (run_navcorr.sh suggests K)
 
 ./list_cases.sh                    # all cases and what is next in each
 ```
@@ -100,24 +101,23 @@ cp configs/20241008I1_example.sh configs/<case>.sh   # then edit it (paste the c
 `<case>` may also be given as `cases/<case>` (with tab completion). The results stay in
 `cases/<case>/archive/`; nothing has to be cleared before the next calibration leg.
 
-soloiv Editor commands, run on all sweeps (First Sweep to Last Sweep):
+`run_navcorr.sh` stops when two rounds in a row find every angle correction within 0.001° and
+the range delay and altitude corrections within 0.1 m, or after round 10
+([Step 4](#step-4-all-the-rounds-with-run_navcorrsh)). To go one round at a time instead:
 
-**Round 1** (all five):
-
-```text
-copy VEL to VG
-remove-aircraft-motion in VG
-copy VG to VR
-copy WIDTH to SW
-copy SQI to NCP
+```bash
+./2_hawkedit_vr.sh <case>      # HawkEdit: VR of every sweep, fore and aft, with the cfac of the round
+./3_run_navcorr.sh <case>      # one round of cns_eldo_cai
 ```
 
-**Round 2 onward** (first three only):
+The HawkEdit script (`lib/hawkedit/navcorr_vr.js`) does what the soloiv Editor commands of the
+navigation correction guide did (`copy VEL to VG`, `remove-aircraft-motion in VG`, `copy VG to
+VR`, `copy WIDTH to SW`, `copy SQI to NCP`):
 
 ```text
-copy VEL to VG
-remove-aircraft-motion in VG
-copy VG to VR
+VR = REMOVE_AIRCRAFT_MOTION(VEL, 0, true)
+SW = WIDTH
+NCP = SQI
 ```
 
 ## 3. One-time setup
@@ -145,25 +145,40 @@ copy VG to VR
   ln -s /path/to/Airborne-Radar-QC/navigation/cns_eldo_cai .
   ```
 
-- **RadxConvert** (LROSE) and **ncdump** (netCDF) on your `PATH`.
+- **RadxConvert** and **HawkEdit** (LROSE 20261006 or later; both come with `lrose-core`, also
+  from Homebrew) and **ncdump** (netCDF) on your `PATH`. Step 2 runs HawkEdit without a window
+  (`QT_QPA_PLATFORM=offscreen`). If HawkEdit is not on your `PATH`, set
+  `HAWKEDIT=/path/to/HawkEdit`.
 - **Python with numpy, netCDF4 and matplotlib** (cartopy optional, for coastlines) to find a
   calibration leg with `0_find_period.py` ([Section 4](#4-choose-a-calibration-leg)). The
   `noaa_tdr` conda environment has them: run it as `~/miniconda3/envs/noaa_tdr/bin/python
   0_find_period.py`.
 - **HawkEye** (LROSE), optional, to look at the candidate calibration legs.
+- **Python with numpy and netCDF4** for `tests/check_hawkedit.sh` (the `noaa_tdr` conda
+  environment has them).
 - **Python with matplotlib** for the convergence plot. `3_run_navcorr.sh` uses `$PYTHON` if set,
   otherwise the first of `python3`, `python` and `~/miniconda3/envs/noaa_tdr/bin/python` that can
   import matplotlib. Without one it skips the plot.
-- **soloiv**, branch `fix/issue-25-editor-bugs` or later. Older versions save an edit as a new
-  file, ignore `CFAC_FILES` and drop the wind variables. If your soloiv checkout is not
-  `~/git/soloiv`, set `SOLOIV_DIR` so that its version is recorded.
 
 ### 3.2 Check
 
 ```bash
-which RadxConvert ncdump
+which RadxConvert HawkEdit ncdump
+HawkEdit -h | grep -e '-script' -e '-outdir'   # the command-line mode of step 2
 ls -l readnetcdf_DBZ_VR cns_eldo_cai   # both should point to the built programs
 ```
+
+Once on each machine, check HawkEdit against soloiv on a case of the soloiv flow (branch `main`)
+whose sweeps were last edited in soloiv, for example `20241008I1_C1`:
+
+```bash
+tests/check_hawkedit.sh 20241008I1_C1
+```
+
+It rebuilds `VR` with HawkEdit and the cfac that soloiv applied, compares it gate by gate with the
+soloiv sweeps and prints `PASS` or `FAIL` ([verification](hawkedit_verification.md)). It changes
+nothing in the case; delete `cases/<case>/hawkedit_check/` afterwards. If it fails, stay with the
+soloiv flow.
 
 ## 4. Choose a calibration leg
 
@@ -360,40 +375,37 @@ written as HHMMSS + 240000, as `cns_eldo_cai` expects (23:55:00–00:05:00 becom
 Before going on, look at the sweep files in `cases/<case>/fore/` and `aft/`, and at the
 settings in `cases/<case>/DATA_cns_run` ([Section 8](#8-default-settings-data_cns_run)).
 
-### Step 2: Rebuild VR in soloiv (round 1)
+### Step 2: Rebuild VR with HawkEdit
 
-Do this for the fore antenna, then for the aft antenna.
+```bash
+./2_hawkedit_vr.sh <case>
+```
 
-1. Run `./2_prepare_solo_edit.sh <case> fore`. It opens a new shell in `cases/<case>/fore/` and
-   prints the case, the radar name, taken from the sweep file names, and the commands. The
-   prompt of that shell starts with `[navcorr <case> fore]`, so that shells of different cases
-   are not mixed up. In round 1 there is no cfac file yet, so `CFAC_FILES` is left unset.
-2. Start soloiv from that shell and open the sweeps.
-3. Right-click in the soloiv window and choose **Editor** (Figure 1a).
-4. Paste the five round-1 commands into **Commands For Each Ray**. Click **First Sweep** and
-   **Last Sweep** (Start Time shows 0 and Stop Time −1), then **OK Do It!** (Figure 2). It takes
-   a few seconds.
-5. To check, right-click and choose **Parameters + Colors**: `VG`, `VR`, `SW` and `NCP` should
-   be listed (Figure 1b).
-6. Close soloiv and type `exit`. You are back in tdr_navcorr, and `CFAC_FILES` is gone with that
-   shell. Repeat with `./2_prepare_solo_edit.sh <case> aft`.
+`run_navcorr.sh` runs this step for you before every round ([Step
+4](#step-4-all-the-rounds-with-run_navcorrsh)). For round N it applies the sum of rounds 1 to N−1
+(`archive/cfac.foreN−1_total_m`, `cfac.aftN−1_total_m`; none in round 1). For each antenna it:
 
-![soloiv right-click menu with the Editor entry](img/soloiv_menu.png)
-![soloiv Parameters and Colors window listing VG, VR, SW and NCP](img/soloiv_parameters.png)
+1. converts the sweep files of `fore/` (or `aft/`) with RadxConvert into
+   `hawkedit/<antenna>/in/YYYYMMDD/`, with the cfac written to the `*_correction` variables and
+   without `VG`, `VR`, `SW` and `NCP`;
+2. runs HawkEdit without a window on all of them with `lib/hawkedit/navcorr_vr.js`
+   (`VR = REMOVE_AIRCRAFT_MOTION(VEL, 0, true)`, `SW = WIDTH`, `NCP = SQI`), which computes the
+   beam angles with Solo's `radar_angles` and the cfac in the files, as soloiv does with
+   `CFAC_FILES`;
+3. checks that HawkEdit wrote one file per sweep, each with `VR`, `SW` and `NCP`;
+4. writes them with RadxConvert to `edit/<antenna>/`, back in the 16-bit encoding that
+   `readnetcdf_DBZ_VR` reads, and records the round and the cfac in `edit/<antenna>/APPLIED`.
 
-*Figure 1. (a) Right-click menu of soloiv, with Editor. (b) Parameters + Colors after the
-round-1 commands: VG, VR, SW and NCP are listed.*
-
-![soloiv Editor with the round-1 commands and the First Sweep and Last Sweep buttons](img/soloiv_editor.png)
-
-*Figure 2. soloiv Editor with the round-1 commands in Commands For Each Ray. First Sweep and
-Last Sweep set Start Time 0 and Stop Time −1, so OK Do It! applies the commands to all sweeps.*
+`fore/` and `aft/` are not changed. The work files in `hawkedit/` (about 8 MB per sweep) are
+removed at the end, or kept with the logs if a part fails. On case `20241008I1_C1` (259 sweeps,
+a 2-core Linux machine) the step took 1–2 minutes per antenna. Why it works this way: [design
+notes](design_notes.md#the-hawkedit-step).
 
 > [!NOTE]
 > `VR` must be ground-relative, with the aircraft motion removed: the default `DATA_cns_run`
 > uses `VDOP = 2`, which takes `VR` as it is. The navigation code reads the fields `DBZ`, `VR`,
-> `SW` and `NCP`. Always edit in `fore/` and `aft/`, where `2_prepare_solo_edit.sh` starts the
-> shell, not through the links in `swp/` ([why](design_notes.md#sweep-files-cfradial1-in-fore-and-aft)).
+> `SW` and `NCP`. The TDR data have no `NCP` field, so step 2 fills it from `SQI`, as the guide's
+> soloiv commands did.
 
 ### Step 3: Run one round
 
@@ -403,23 +415,24 @@ Last Sweep set Start Time 0 and Stop Time −1, so OK Do It! applies the command
 
 The script works in `cases/<case>/` (all the paths below are inside it). In order, it:
 
-1. from round 2 on, stops unless every sweep file in `fore/` and in `aft/` has changed since the
-   previous round, and lists the files that have not;
-2. converts `swp/` to CfRadial in `cfradial/`, writing the cfac applied in soloiv (the sum of the
-   previous rounds; zero in round 1) to the `*_correction` variables, fore and aft separately,
-   and checks that every file holds `DBZ`, `VR`, `SW` and `NCP`;
+1. stops unless `edit/fore/APPLIED` and `edit/aft/APPLIED` say that step 2 rebuilt `VR` for this
+   round, with the cfac of this round (the sum of the previous rounds; zero in round 1);
+2. converts `edit/fore/` and `edit/aft/` to CfRadial in `cfradial/`, writing that cfac to the
+   `*_correction` variables, fore and aft separately, and checks that every file holds `DBZ`, `VR`,
+   `SW` and `NCP`;
 3. runs `readnetcdf_DBZ_VR` and checks that it wrote one non-empty text file per CfRadial file
    (the program exits with status 0 even when it stops at an error);
 4. updates the number of files in `DATA_cns_run`, runs `cns_eldo_cai`, and stops if any sweep had
    more than 500 in-situ points, which `cns_eldo_cai` cannot hold ([why the choice of calibration
    leg matters](why_period_matters.md)). Nothing of the round is saved then. For a `cns_eldo_cai`
    built with larger arrays, set `CNS_INSITU_MAX` to their size;
-5. saves the round in `archive/` (with the sign of `drift_corr` flipped for soloiv;
+5. saves the round in `archive/` (with the sign of `drift_corr` flipped;
    [Section 7.2](#72-sign-of-the-drift-correction)), adds it to the cumulative cfac, writes
-   `fore/cfac.fore` and `aft/cfac.aft` for soloiv, keeps the rest of the `cns_eldo_cai` output in
-   `archive/correctionsN/` and appends the tool versions to `archive/versions.txt`;
+   `fore/cfac.fore` and `aft/cfac.aft` in DORADE units (altitude terms in km), keeps the rest of
+   the `cns_eldo_cai` output in `archive/correctionsN/` and appends the tool versions to
+   `archive/versions.txt`;
 6. plots all rounds to `archive/cfac_convergence.png`, with the case name in the title, and
-   opens it.
+   opens it (not when `run_navcorr.sh` runs it: that opens it once at the end).
 
 After each round, check the convergence plot (Figure 3). The upper panels show the correction
 found in each round, which should fall toward zero. The lower panels show the cumulative cfac
@@ -455,32 +468,52 @@ Case 20241008I1_C1, round 2 corrections (cases/20241008I1_C1/archive/cfac.*2):
 
 Cumulative cfac (in cases/20241008I1_C1/):
   archive/cfac.fore2_total_m, archive/cfac.aft2_total_m (m);
-  for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft.
+  in DORADE units (altitude terms in km): fore/cfac.fore, aft/cfac.aft.
 ```
 
 > [!NOTE]
 > `./3_run_navcorr.sh <case> --force` skips the check in item 1, for example after you change
 > only `DATA_cns_run`. A forced run is still added to the total; if that is not what you want, delete
 > the last round's files from `archive/` first. The sums start from the latest `_total_m` in
-> `archive/`, and the next run rewrites `fore/cfac.fore` and `aft/cfac.aft`.
+> `archive/`, and the next run rewrites `fore/cfac.fore` and `aft/cfac.aft`. A forced run uses
+> `edit/` as it is: the cfac in it may then not be the one that the sums assume.
 
-### Step 4: Apply the corrections and repeat
+### Step 4: All the rounds with run_navcorr.sh
 
-1. Run `./2_prepare_solo_edit.sh <case> fore`. `CFAC_FILES` now names `cfac.fore` in
-   `cases/<case>/fore/`, the cumulative cfac written by the last round of that case.
-2. Start soloiv from that shell. When it reads the sweeps it must print
-   `Opening cfac file: cfac.fore`. If it does not, the cfac is **not** applied: soloiv says
-   nothing when the radar name in `CFAC_FILES` does not match the files. Quit and check the
-   radar name.
-3. In the Editor, run the first three commands on all sweeps: `copy VEL to VG`,
-   `remove-aircraft-motion in VG`, `copy VG to VR`.
-4. Close soloiv, type `exit`, and do the same with `./2_prepare_solo_edit.sh <case> aft`.
-5. Run `./3_run_navcorr.sh <case>`.
+```bash
+./run_navcorr.sh <case>
+```
+
+It runs step 2 and step 3 in turn until two rounds in a row are within the tolerances, or until
+round 10, then prints the table of Step 5 and the command to record the round it suggests:
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--angle-tol DEG` | 0.001 | Largest angle correction (tilt, rotation angle, pitch, drift, heading, roll, azimuth, elevation; fore and aft) of a round within the tolerances. |
+| `--length-tol M` | 0.1 | Largest range-delay or altitude correction of such a round, in m. |
+| `--settle K` | 2 | Rounds in a row within the tolerances before it stops. |
+| `--max-rounds N` | 10 | Stops after round N in all. |
+| `--select` | off | Also records the first of those K rounds as the final cfac with `4_select_cfac.sh`. |
+
+The defaults follow case `20241008I1_C1`, where from round 4 on every correction stayed below 0.1
+m and 0.001° ("When to stop" below); they are a starting point, not a tested threshold. Rounds
+already in `archive/` count, so `run_navcorr.sh` continues a case where it stopped, also one begun
+in the soloiv flow. It stops at once if a step fails, for example when `3_run_navcorr.sh` finds
+echo at flight level; nothing of that round is saved. The exit status is 0 when the corrections
+settled, 2 when they did not by round N, and 1 when a step failed. One line per round goes to
+`archive/run_navcorr.log`.
+
+On a 2-core Linux machine a round of case `20241008I1_C1` took 4.5–6 minutes (step 2, 1–2
+minutes per antenna), and the case settled after round 5, with round 4 suggested, as chosen by
+hand in the soloiv flow ([verification](hawkedit_verification.md#3-all-rounds-with-run_navcorrsh)).
+
+To go one round at a time instead, run `./2_hawkedit_vr.sh <case>` and `./3_run_navcorr.sh
+<case>` yourself and look at the convergence plot after each round.
 
 > [!IMPORTANT]
-> Re-edit every sweep of both antennas before each round. The cumulative sums assume it: a radar
-> left out would get the same correction added to its total twice. `3_run_navcorr.sh` stops if
-> any sweep file in `fore/` or `aft/` has not changed since the previous round.
+> Every round rebuilds `VR` of every sweep of both antennas with the cfac of that round: the
+> cumulative sums assume it. `3_run_navcorr.sh` stops if `edit/fore/APPLIED` or
+> `edit/aft/APPLIED` names another round or another cfac.
 
 **When to stop.** Stop when the corrections of a round are close to zero and the cumulative
 values in the lower panels have settled. In case `20241008I1_C1` the angle corrections fell below
@@ -489,6 +522,10 @@ on, all stayed below 0.1 m and 0.001°. A calibration leg whose corrections keep
 metres or by 0.05° from round to round is suspect: check it for echo at flight level ([why the
 choice of calibration leg matters](why_period_matters.md)). There is no fixed threshold yet
 ([Section 10](#10-known-issues-and-open-questions)).
+
+With its defaults, `run_navcorr.sh` stops on the numbers above: two rounds in a row below 0.1 m
+and 0.001°. A calibration leg whose corrections keep moving runs to round 10 and ends with "Not
+converged".
 
 ### Step 5: Choose the final cfac
 
@@ -538,14 +575,18 @@ This writes the cfac tested in that round, in DORADE units (altitude terms in km
 the date and the table in `archive/selected/selection.txt`, and adds one line per choice to
 `archive/selected/history.txt`.
 
-To adopt the latest sum instead, apply it in soloiv and run `./3_run_navcorr.sh <case>` once
-more, so that it is tested as the next round.
+To adopt the latest sum instead, run `./2_hawkedit_vr.sh <case>` and `./3_run_navcorr.sh <case>`
+once more, so that it is tested as the next round. `./run_navcorr.sh <case> --select` records the
+round it suggests (the first of the rounds in a row within its tolerances) with the reason given
+above.
 
-**Applying the final cfac.** Apply `cases/<case>/archive/selected/cfac.fore` and `cfac.aft` to the rest of
-the flight in soloiv, the same way as in Step 4: put the cfac file in the directory where you
-start soloiv, set `CFAC_FILES` with the radar name (for example
-`CFAC_FILES="N43RF-TM > cfac.fore"`; soloiv compares the first 8 characters of the instrument
-name), and check that soloiv prints `Opening cfac file` before you edit.
+**Applying the final cfac.** This branch automates the calibration leg only. Apply
+`cases/<case>/archive/selected/cfac.fore` and `cfac.aft` (DORADE units, altitude terms in km) to
+the rest of the flight in soloiv as before: put the cfac file in the directory where you start
+soloiv, set `CFAC_FILES` with the radar name (for example `CFAC_FILES="N43RF-TM > cfac.fore"`;
+soloiv compares the first 8 characters of the instrument name), and check that soloiv prints
+`Opening cfac file` before you edit. For RadxConvert or HawkEdit, use the same cfac in m,
+`archive/cfac.*K−1_total_m` (the file named in `selection.txt`), as step 2 does.
 
 ### Step 6: Work on several calibration legs
 
@@ -557,10 +598,9 @@ cp configs/20241008I1_example.sh configs/20241008I1_C2.sh   # paste the config l
 ./1_prepare_swp.sh configs/20241008I1_C2.sh
 ```
 
-Then work on each case with its own name, in any order: for example, rebuild `VR` for one case
-in soloiv while a round of another case runs in a second terminal. The scripts of different
-cases can run at the same time, because each writes only in its own `cases/<case>/`. Do not run
-two scripts on the same case at once.
+Then work on each case with its own name, in any order: for example, run `./run_navcorr.sh` on
+two cases in two terminals. The scripts of different cases can run at the same time, because
+each writes only in its own `cases/<case>/`. Do not run two scripts on the same case at once.
 
 To see where each case stands:
 
@@ -570,15 +610,15 @@ To see where each case stands:
 
 ```text
 case                   window (UTC)                   rounds final  next
-20241008I1_C1          2024-10-08 08:34:00-08:44:00       10     -  soloiv: fore aft
-20241008I1_C3          2024-10-08 09:39:00-09:49:00       11     -  soloiv: fore aft
-20241008I1_test        2024-10-08 09:18:00-09:28:00       10     -  soloiv: fore aft
+20241008I1_C1          2024-10-08 08:34:00-08:44:00       10     -  2_hawkedit_vr
+20241008I1_C3          2024-10-08 09:39:00-09:49:00       11     -  2_hawkedit_vr
+20241008I1_test        2024-10-08 09:18:00-09:28:00       10     -  2_hawkedit_vr
 ```
 
 `rounds` is the number of rounds run, `final` the round adopted with `4_select_cfac.sh`, and
-`next` what is left before the next round: `soloiv: fore aft` names the antennas whose sweep
-files have not all been re-edited since Step 1 or the last round (the same test as Step 3), and
-`3_run_navcorr` means both have.
+`next` what is left before the next round: `2_hawkedit_vr` means that `VR` has not yet been
+rebuilt for it on both antennas (the same test as Step 3, on `edit/<antenna>/APPLIED`), and
+`3_run_navcorr` that it has. `./run_navcorr.sh <case>` does both.
 
 **Redoing a case.** To start a case over, delete it and set it up again:
 
@@ -602,9 +642,9 @@ mkdir -p cases/<case>
 mv swp fore aft archive cfradial corrections DATA_cns_run cases/<case>/
 ```
 
-Use `mv`, not `cp`: Step 3 compares the times of the sweep files with the last round, and `cp`
-(without `-p`) changes them. The links in `swp/` are relative, so they move with the files. The
-next `./3_run_navcorr.sh <case>` continues with the next round.
+Use `mv`, not `cp`: `cp` (without `-p`) changes the file times, which the soloiv flow and
+`tests/check_hawkedit.sh` go by. The links in `swp/` are relative, so they move with the files.
+The next `./run_navcorr.sh <case>` continues with the next round.
 
 ## 6. Files and units
 
@@ -613,27 +653,31 @@ Each case has its own directory, made by Step 1:
 ```text
 cases/<case>/
 ├── DATA_cns_run     # cns_eldo_cai settings of this case (Section 8)
-├── fore/            # fore sweep files (e.g. N43RF-TM), edited in soloiv, and cfac.fore
-├── aft/             # aft sweep files (e.g. N43RF-TS), edited in soloiv, and cfac.aft
+├── fore/            # fore sweep files (e.g. N43RF-TM) as step 1 wrote them, and cfac.fore
+├── aft/             # aft sweep files (e.g. N43RF-TS) as step 1 wrote them, and cfac.aft
 ├── swp/             # links to all sweep files in fore/ and aft/
+├── edit/            # fore/ and aft/ with VR, SW, NCP rebuilt by HawkEdit (this round), APPLIED
+├── hawkedit/        # work files of step 2 while it runs (kept with the logs after an error)
 ├── cfradial/        # CfRadial files with the applied cfac, and ray text files (this round)
 ├── corrections/     # cns_eldo_cai output (this round)
 └── archive/         # config, logs and results of every round
 ```
 
-`cfradial/` and `corrections/` are rebuilt each round; what is kept is in `archive/`. All the
-files below are in the case directory.
+`edit/`, `cfradial/` and `corrections/` are rebuilt each round; what is kept is in `archive/`.
+All the files below are in the case directory.
 
 | File | Content | Altitude terms | Give to soloiv? |
 |---|---|---|---|
 | `archive/cfac.foreN`, `cfac.aftN` | Corrections found in round N (`drift_corr` sign flipped) | m | No |
-| `archive/cfac.foreN_total_m`, `cfac.aftN_total_m` | Sum of rounds 1…N; written to the `*_correction` variables in round N+1 | m | No |
-| `fore/cfac.fore`, `aft/cfac.aft` | The latest sum, for soloiv | km | Yes |
+| `archive/cfac.foreN_total_m`, `cfac.aftN_total_m` | Sum of rounds 1…N; applied by HawkEdit and written to the `*_correction` variables in round N+1 | m | No |
+| `edit/fore/`, `edit/aft/` | Sweep files with `VR`, `SW`, `NCP` rebuilt by HawkEdit for the next round, read by Step 3; `APPLIED` (round and cfac), `log/` | – | – |
+| `fore/cfac.fore`, `aft/cfac.aft` | The latest sum, in DORADE units | km | Yes |
 | `archive/selected/cfac.fore`, `cfac.aft` | Final cfac chosen with `4_select_cfac.sh`, with `selection.txt` and `history.txt` | km | Yes |
+| `archive/run_navcorr.log` | One line per round run by `run_navcorr.sh` | – | – |
 | `archive/DATA_cns_runN`, `cns_eldo_caiN.log` | Input and log of round N | – | – |
 | `archive/correctionsN/` | Other output of round N (`CORNAV_E_*`, `SIS_E_*`, `SURF_E_*`, cfac as `cns_eldo_cai` wrote it, RadxConvert log) | – | – |
 | `archive/config.sh`, `RadxConvert_swp.log` | Config and conversion log of Step 1 | – | – |
-| `archive/versions.txt` | Commits of tdr_navcorr, soloiv and Airborne-Radar-QC and the RadxConvert path, at Step 1 and at each round | – | – |
+| `archive/versions.txt` | Commits of tdr_navcorr and Airborne-Radar-QC and the paths of RadxConvert and HawkEdit, at Step 1 and at each round | – | – |
 | `archive/cfac_convergence.png` | Plot of all rounds | – | – |
 
 > [!IMPORTANT]
@@ -648,14 +692,16 @@ the tilt.
 
 ## 7. Things to know
 
-### 7.1 The applied cfac is not stored in the sweep files
+### 7.1 Where the applied cfac is kept
 
-soloiv applies `CFAC_FILES` when it computes `VR`, but writes the sweep files back with their own
-correction factors (zero here). So `3_run_navcorr.sh` writes the applied sum to the
-`*_correction` variables itself when it converts `swp/` to CfRadial, and `cns_eldo_cai` applies
-those to the aircraft attitude and position ([how](design_notes.md#passing-the-applied-cfac-to-cns_eldo_cai)).
-This is right only if every sweep was re-edited with `fore/cfac.fore` and `aft/cfac.aft` from the
-previous round, which is why Step 3 checks it.
+Step 2 writes the cfac of the round to the `*_correction` variables of the sweep files in
+`edit/`, and records the round and the cfac in `edit/<antenna>/APPLIED`. `3_run_navcorr.sh`
+checks `APPLIED`, then writes the same cfac again to the `*_correction` variables when it converts
+`edit/` to CfRadial, and `cns_eldo_cai` applies them to the aircraft attitude and position
+([how](design_notes.md#passing-the-applied-cfac-to-cns_eldo_cai)). The sums are right only if `VR`
+of every sweep was rebuilt with the cfac of the round, which is what the check in Step 3 makes
+sure of. (In the soloiv flow, soloiv wrote the sweep files back with zero correction factors, and
+Step 3 went by the file times instead.)
 
 ### 7.2 Sign of the drift correction
 
@@ -669,18 +715,18 @@ as a heading error of the same sign.
 
 Written as is, the drift correction doubled every round (0.040, 0.075, 0.149, 0.295, 0.588 and
 1.171° in rounds 1–6 of the first test, case `20241008I1_test`). `3_run_navcorr.sh` therefore
-flips the sign of `drift_corr` when it saves a round. `corrections/` and `archive/correctionsN/` keep the values as `cns_eldo_cai` wrote
+flips the sign of `drift_corr` when it saves a round. HawkEdit, with `SoloII = true` in step 2,
+computes the beam angles as soloiv does and gives the same `VR`
+([verification](hawkedit_verification.md)), so the same flip applies. `corrections/` and `archive/correctionsN/` keep the values as `cns_eldo_cai` wrote
 them. Pitch, rotation and tilt corrections have the same sign in both programs.
 
 ### 7.3 Version record
 
 Each run of `1_prepare_swp.sh` and `3_run_navcorr.sh` appends to `archive/versions.txt` the
-commit and branch of tdr_navcorr, soloiv and Airborne-Radar-QC (marked "uncommitted changes" if a
-checkout has any) and the path of RadxConvert (with Homebrew it holds the LROSE version, e.g.
-`.../lrose-core/core-20261006/bin/RadxConvert`). The soloiv entry is the checkout when the round
-runs (`SOLOIV_DIR`, [Section 3.1](#31-software)), which is the one used in soloiv unless it was
-rebuilt in between. A checkout with uncommitted changes cannot be
-rebuilt exactly, so commit the tools before a run whose results you will publish.
+commit and branch of tdr_navcorr and Airborne-Radar-QC (marked "uncommitted changes" if a
+checkout has any) and the paths of RadxConvert and HawkEdit (with Homebrew they hold the LROSE
+version, e.g. `.../lrose-core/core-20261006/bin/HawkEdit`). A checkout with uncommitted changes
+cannot be rebuilt exactly, so commit the tools before a run whose results you will publish.
 
 ## 8. Default settings (DATA_cns_run)
 
@@ -719,19 +765,22 @@ fills it from `SQI`.
 | `No window meets all criteria` (`0_find_period.py`) | No 10-minute window passes every condition. The `FAIL` values of a window near a leg (`--check`) show which limit stops it; relax that one (`--max-track`, `--max-rain`, …) or try a shorter `--window`, and look at the result in HawkEye. |
 | `Warning: K of M sweep files have no SQI, WIDTH or VEL` (`0_find_period.py`) | The CfRadial files of the flight were converted with `DBZ` only, so the flight-level echo is not tested (`n/a`). Convert them again with the fields of [Section 4.1](#41-find-candidates-with-0_find_periodpy) and run with `--refresh`. |
 | `# Warning: no Sigmet RAW directory …` in the config lines | The flight directory has no `TM/` or `TS/` with the RAW files. Set `RAW_DIRS` in the config by hand. |
-| `Error: K field(s) missing in the sweep files:` | Step 2 has not been done on the files listed. Run it on all sweeps of both antennas. |
-| `Error: readnetcdf_DBZ_VR wrote K of M text files` | See `cases/<case>/cfradial/readnetcdf.log`; the program stops at the first missing variable. `No variable named eastward_wind found` means an older soloiv dropped the winds: rebuild soloiv. |
-| `Error: K of M sweep files in cases/<case>/fore/ (aft/) not changed since round N:` | The cfac of the previous round was not applied to all sweeps of that antenna. Apply it with `./2_prepare_solo_edit.sh <case> fore` (or `aft`), or use `--force`. |
+| `Error: K field(s) missing in the sweep files:` | `VR`, `SW` or `NCP` is missing in the files listed. Run `./2_hawkedit_vr.sh <case>` (or `./run_navcorr.sh <case>`). |
+| `Error: readnetcdf_DBZ_VR wrote K of M text files` | See `cases/<case>/cfradial/readnetcdf.log`; the program stops at the first missing variable. `No variable named eastward_wind found`: the sweep files lost the winds. `Failed to read dbz` with netCDF return value −60: the fields are 32-bit floats (HawkEdit output not written back to 16 bits); run `./2_hawkedit_vr.sh <case>` again rather than converting `edit/` yourself. |
+| `Error: VR in cases/<case>/edit/fore/ (aft/) was not rebuilt for round N` | `edit/<antenna>/APPLIED` names another round or another cfac, or is missing. Run `./2_hawkedit_vr.sh <case>`, or use `--force` ([Step 3](#step-3-run-one-round)). |
 | `Error: case <case> is already set up` (Step 1) | The config's `CASE` names a case that exists. Give a new calibration leg its own `CASE`, or delete the case with `./start_over.sh <case>` to redo it. |
 | `Error: no case '<case>'` | There is no `cases/<case>/`. The message lists the cases; so does `./list_cases.sh`. |
-| `Error: this is already the step-2 shell of …` | `2_prepare_solo_edit.sh` was run inside a step-2 shell. Type `exit` first. |
 | `Warning: … holds working directories of the old layout` | Move them into a case directory ([Step 6](#step-6-work-on-several-calibration-legs)). |
 | `Error: cannot get one radar name from the sweep file names` | `fore/` or `aft/` holds files of more than one radar, or names not in the form `cfrad.<start>_to_<end>_<radar>_<scan>.nc`. |
 | `Error: no raw files between …` | Check `RAW_DIRS` and the window (UTC). Files are selected by the time in the Sigmet file name. |
 | `Error: cns_eldo_cai failed` | See `cases/<case>/corrections/cns_eldo_cai.log`. Check the date, time window and origin in `cases/<case>/DATA_cns_run`. |
 | `Error: in K of M sweeps, cns_eldo_cai found more than 500 in-situ points` | The calibration leg has cloud or rain within 5 km of the aircraft, at flight level. `cns_eldo_cai` overflows its arrays and its corrections are wrong; nothing was saved. Choose a calibration leg in clear air, or shift the window around the sweeps with echo ([why the choice of calibration leg matters](why_period_matters.md)). |
-| soloiv: `Unable to open cfac.fore` | `CFAC_FILES` names a file that is not there. Start soloiv from the shell that `2_prepare_solo_edit.sh` opens. |
-| soloiv does not print `Opening cfac file` (round 2 on) | The radar name in `CFAC_FILES` does not match the files, so no cfac was applied. Quit soloiv and check the name. |
+| `Error: HawkEdit not found` | Put the `bin` directory of LROSE on your `PATH`, or set `HAWKEDIT=/path/to/HawkEdit` ([Section 3.1](#31-software)). |
+| `Error: HawkEdit failed (exit status K)` | See `cases/<case>/hawkedit/<antenna>/HawkEdit.log`. If it says that Qt could not load the platform plugin `offscreen`, run with `HAWKEDIT_QPA=cocoa` on macOS (`xcb` on Linux with a display); HawkEdit may then open windows briefly. |
+| `Error: HawkEdit wrote K of M sweep files` | HawkEdit edited only some files. It reads the files from `YYYYMMDD/` subdirectories of `hawkedit/<antenna>/in/`; see `HawkEdit.log` there, for files it skipped (`No matching sweep angle`). |
+| `Error: HawkEdit did not finish in N s and was stopped` | HawkEdit may have shown a message box (an error) without a window to show it in. See `HawkEdit.log`; set `HAWKEDIT_TIMEOUT` higher only if it was still working. |
+| `Error: VR, SW or NCP missing in the HawkEdit output` | The script `lib/hawkedit/navcorr_vr.js` was changed, or HawkEdit could not find `VEL`, `WIDTH` or `SQI` in the sweep files. |
+| `Not converged by round N` (`run_navcorr.sh`) | The corrections did not settle. Look at the convergence plot and the calibration leg ([why the choice of calibration leg matters](why_period_matters.md)), or raise `--max-rounds`. |
 | `Warning: no python with matplotlib found` | Set `PYTHON=/path/to/python`. The round itself was saved. |
 
 ## 10. Known issues and open questions
@@ -742,13 +791,15 @@ fills it from `SQI`.
   and does not check the count; past that, its corrections are wrong. `0_find_period.py` rejects
   such windows and `3_run_navcorr.sh` stops when this happens. See
   [why the choice of calibration leg matters](why_period_matters.md).
-- **radarqc cannot replace soloiv yet.** Airborne-Radar-QC's Ruby interface (`radarqc`) has
-  `setNavigationCorrections` and `removeAircraftMotion`, but its DORADE reader fails on
-  Radx-written DORADE ("Seek Error").
+- **HawkEdit not yet run on macOS.** The HawkEdit step was checked in a Linux workspace with the
+  LROSE 20261006 Ubuntu package. Run `tests/check_hawkedit.sh` on your Mac once
+  ([Section 3.2](#32-check)).
+- **HawkEdit's command-line mode has rough edges** (it edits only the first file unless the files
+  are in `YYYYMMDD/` directories; `VR = VG` writes nothing; it writes 32-bit floats). Step 2 works
+  around them; if a later LROSE release changes them, `tests/check_hawkedit.sh` shows it. See
+  [verification](hawkedit_verification.md#hawkedit-behaviours-that-the-scripts-work-around).
 - **File selection relies on the Sigmet file name.** RadxConvert's archive mode cannot select
   these files by time.
-- **Older soloiv** saves an edit as a new file, does not apply `CFAC_FILES` and drops the winds.
-  Use `fix/issue-25-editor-bugs` or later.
 
 ### Open questions (under investigation)
 
@@ -759,8 +810,9 @@ fills it from `SQI`.
   `cns_eldo_caiN.log` (`dVINSITU`): in round 10 of case `20241008I1_C1`, the mean difference per
   sweep was +6.8 to +16.0 m/s fore and −14.7 to −5.4 m/s aft, from about 25 points per sweep. Why
   the two antennas differ, in opposite directions, should be understood first.
-- **When to stop.** There is no fixed threshold for "close to zero". Record your reason with
-  `4_select_cfac.sh` so that choices can be compared across calibration legs.
+- **When to stop.** There is no fixed threshold for "close to zero". The defaults of
+  `run_navcorr.sh` (0.001°, 0.1 m, two rounds in a row) come from one case. Record your reason
+  with `4_select_cfac.sh` so that choices can be compared across calibration legs.
 - **Large first-round corrections.** In case `20241008I1_C1` the range delay (−164 m fore,
   −130 m aft) and the aircraft altitude (−103 m) took almost all of their value after 10 rounds
   (−159 m, −124 m and −99 m) in round 1. Whether the `altitude` variable is pressure or GPS
@@ -774,6 +826,8 @@ fills it from `SQI`.
 - Airborne-Radar-QC (navigation code and Solo scripts): <https://github.com/mmbell/Airborne-Radar-QC>
 - Navigation correction guide (navcorr_guide_doc.docx):
   <https://github.com/NCAR/lrose-HawkEdit/blob/main/navcorr_guide_doc.docx>
+- LROSE (RadxConvert, HawkEdit): <https://github.com/NCAR/lrose-core>; HawkEdit notes on
+  navigation corrections: <https://github.com/NCAR/lrose-HawkEdit>
 
 Bell, M. M., W.-C. Lee, C. A. Wolff, and H. Cai, 2013: A Solo-based automated quality control
 algorithm for airborne tail Doppler radar data. *J. Appl. Meteor. Climatol.*, **52**, 2509–2528,

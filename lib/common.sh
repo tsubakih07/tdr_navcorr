@@ -3,7 +3,7 @@
 # Case directories
 # ----------------
 # Each case (one calibration leg, named by CASE in its config) has its own
-# working directory cases/<CASE>/ with swp/ fore/ aft/ cfradial/
+# working directory cases/<CASE>/ with swp/ fore/ aft/ edit/ cfradial/
 # corrections/ archive/ and DATA_cns_run. 1_prepare_swp.sh creates it; the other
 # scripts take the case name as their first argument and write only in
 # that case's directory, so several cases can be worked on side by side.
@@ -105,6 +105,7 @@ last_round() {
 
 # stale_sweeps <dir> <reference file>: the sweep files in <dir> that have
 # not changed since <reference file> was written, one per line
+# (soloiv flow; used by tests/check_hawkedit.sh)
 stale_sweeps() {
     find "$1" -maxdepth 1 -name 'cfrad.*.nc' ! -newer "$2" | sort
 }
@@ -144,8 +145,9 @@ insitu_overflow() {
 # -----------------------
 # cns_eldo_cai writes pressure_alt_corr (and radar_alt_corr) in m; the
 # DORADE correction block, read by soloiv, has them in km. Files in m are
-# named *_total_m in archive/; the files for soloiv (fore/cfac.fore,
-# aft/cfac.aft, archive/selected/cfac.*) are in km.
+# named *_total_m in archive/ (the HawkEdit step and RadxConvert use
+# these); the files in DORADE units (fore/cfac.fore, aft/cfac.aft,
+# archive/selected/cfac.*) are in km.
 
 # to_soloiv_cfac <cfac in cns_eldo_cai units (m)> <output (km)>
 to_soloiv_cfac() {
@@ -199,27 +201,21 @@ git_desc() {
 }
 
 # record_versions <nav dir> <label>: print the versions of the tools used.
-# soloiv is usually an alias that a script cannot see: set SOLOIV_DIR to
-# its checkout if it is not ~/git/soloiv.
+# With Homebrew, the paths of RadxConvert and HawkEdit hold the LROSE
+# version (e.g. .../lrose-core/core-20261006/bin/HawkEdit).
 record_versions() {
-    local nav="$1" soloiv_dir arqc_dir radx
-    soloiv_dir="${SOLOIV_DIR:-}"
-    if [[ -z "$soloiv_dir" ]]; then
-        if command -v soloiv > /dev/null 2>&1 && [[ -f "$(command -v soloiv)" ]]; then
-            soloiv_dir="$(dirname "$(resolve_path "$(command -v soloiv)")")"
-        else
-            soloiv_dir="$HOME/git/soloiv"
-        fi
-    fi
+    local nav="$1" arqc_dir radx he
     arqc_dir="$(dirname "$(resolve_path "$nav/cns_eldo_cai")")"
     radx="$(command -v RadxConvert || true)"
     if [[ -n "$radx" ]]; then radx="$(resolve_path "$radx")"; fi
+    he="${HAWKEDIT:-$(command -v HawkEdit || true)}"
+    if [[ -n "$he" && -e "$he" ]]; then he="$(resolve_path "$he")"; fi
 
     printf '%s  %s\n' "$2" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     printf '  %-18s %s\n' "tdr_navcorr" "$(git_desc "$nav")"
-    printf '  %-18s %s\n' "soloiv" "$(git_desc "$soloiv_dir")"
     printf '  %-18s %s\n' "Airborne-Radar-QC" "$(git_desc "$arqc_dir")"
     printf '  %-18s %s\n' "RadxConvert" "${radx:-not found}"
+    printf '  %-18s %s\n' "HawkEdit" "${he:-not found}"
 }
 
 # radar_name <dir>: radar name from the sweep file names in <dir>,

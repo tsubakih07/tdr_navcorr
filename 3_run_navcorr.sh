@@ -8,15 +8,16 @@ set -euo pipefail
 #
 # Usage:
 #   cd tdr_navcorr
-#   ./3_run_navcorr.sh <case>          # after the soloiv step on fore/ and aft/
-#   ./3_run_navcorr.sh <case> --force  # skip the "all sweeps re-edited in
-#                                      #   soloiv?" check
+#   ./3_run_navcorr.sh <case>          # after ./2_hawkedit_vr.sh <case>
+#   ./3_run_navcorr.sh <case> --force  # skip the "VR rebuilt for this
+#                                      #   round?" check
 #
 # <case> is the name of the case (its directory cases/<case>/). All the
 # paths below are in that directory, where the script runs.
 #
 # Steps:
-#   1. RadxConvert swp/ -> cfradial/, with the cfac applied in soloiv
+#   1. RadxConvert edit/fore/ and edit/aft/ (the sweeps whose VR
+#      ./2_hawkedit_vr.sh rebuilt) -> cfradial/, with the cfac applied
 #      for this round (sum of the previous rounds; zero in round 1)
 #      written to the *_correction variables
 #   2. readnetcdf_DBZ_VR -> cfradial/N.txt
@@ -25,21 +26,21 @@ set -euo pipefail
 #      (500, or $CNS_INSITU_MAX for a build with larger arrays): its
 #      corrections are then wrong (docs/why_period_matters.md)
 #   4. archive/cfac.aftN, cfac.foreN   (this round's values, drift_corr
-#                                       sign flipped for soloiv)
+#                                       sign flipped, see below)
 #      archive/cfac.*N_total_m         (sum of all rounds so far,
 #                                       altitude terms in m)
 #      aft/cfac.aft, fore/cfac.fore    (same sum, altitude terms in km,
-#                                       to export to soloiv)
+#                                       DORADE units, e.g. for soloiv)
 #      archive/correctionsN/           (the rest of corrections/)
 #      archive/versions.txt            (versions of the tools, appended)
 #   5. plot_cfac.py -> archive/cfac_convergence.png
 #
-# Then in soloiv, for each of fore/ and aft/:
-#   ./2_prepare_solo_edit.sh <case> fore   (or aft), start soloiv from the
-#   new shell, copy VEL to VG / remove-aircraft-motion in VG /
-#   copy VG to VR, then type `exit`
-# and run this script again until the values are close to zero.
-# Then choose the final cfac with ./4_select_cfac.sh <case>.
+# Then ./2_hawkedit_vr.sh <case> rebuilds VR with the new sum, and this
+# script runs again, until the values are close to zero
+# (./run_navcorr.sh <case> does all the rounds). Then choose the final
+# cfac with ./4_select_cfac.sh <case>.
+#
+# NAVCORR_NO_OPEN=1: do not open the convergence plot (run_navcorr.sh).
 #
 # The tools (cns_eldo_cai, readnetcdf_DBZ_VR, params/, plot_cfac.py) are
 # taken from the tdr_navcorr directory. DATA_cns_run names its
@@ -70,10 +71,12 @@ resolve_case "$NAV_DIR" "$CASE_ARG" || exit 1
 warn_old_layout "$NAV_DIR"
 cd "$CASE_DIR"
 
-if ! ls swp/cfrad.*.nc > /dev/null 2>&1; then
-    echo "Error: no sweep files in cases/$CASE/swp/. Run ./1_prepare_swp.sh first."
-    exit 1
-fi
+for side in fore aft; do
+    if ! ls "edit/$side"/cfrad.*.nc > /dev/null 2>&1; then
+        echo "Error: no sweep files in cases/$CASE/edit/$side/. Run ./2_hawkedit_vr.sh $CASE first."
+        exit 1
+    fi
+done
 if [[ ! -f DATA_cns_run ]]; then
     echo "Error: cases/$CASE/DATA_cns_run not found. Run ./1_prepare_swp.sh first."
     exit 1
@@ -91,41 +94,8 @@ PREV="$(last_round archive)"
 N=$((PREV + 1))
 migrate_total_names archive
 
-# The sums below assume the swp files were re-edited in solo with the
-# previous cfac. Stop unless every sweep file, fore and aft, changed
-# since the last round: a radar left out would get the same correction
-# added to its total twice.
-if [[ $PREV -ge 1 && $FORCE -eq 0 ]]; then
-    stale=0
-    for dir in fore aft; do
-        ref="archive/cfac.$dir$PREV"
-        total="$(find "$dir" -maxdepth 1 -name 'cfrad.*.nc' | wc -l | tr -d ' ')"
-        old="$(stale_sweeps "$dir" "$ref")"
-        if [[ -n "$old" ]]; then
-            n_old="$(wc -l <<< "$old" | tr -d ' ')"
-            echo "Error: $n_old of $total sweep files in cases/$CASE/$dir/ not changed since round $PREV:"
-            head -3 <<< "$old" | sed 's/^/    /'
-            [[ $n_old -gt 3 ]] && echo "    ..."
-            echo "  Apply $dir/cfac.$dir in solo to all sweeps: ./2_prepare_solo_edit.sh $CASE $dir"
-            stale=1
-        fi
-    done
-    if [[ $stale -eq 1 ]]; then
-        echo "(or use --force to skip this check)"
-        exit 1
-    fi
-fi
-echo "Case $CASE (cases/$CASE/), round $N"
-
-# ------------------------------------------------------------
-# 1. swp -> CfRadial
-# ------------------------------------------------------------
-# soloiv applies CFAC_FILES when it rebuilds VR, but writes the sweep
-# files back with their own (zero) correction factors. cns_eldo_cai
-# applies the *_correction values of the files to the aircraft attitude
-# and position, so they must hold the cfac that soloiv applied: the sum
-# of the previous rounds (zero in round 1). RadxConvert reads it from
-# the cfac file and writes it unchanged (m, deg) to *_correction.
+# The cfac applied before this round: the sum of the previous rounds
+# (zero in round 1)
 if [[ $PREV -ge 1 ]]; then
     cfac_fore="archive/cfac.fore${PREV}_total_m"
     cfac_aft="archive/cfac.aft${PREV}_total_m"
@@ -140,6 +110,38 @@ for f in "$cfac_fore" "$cfac_aft"; do
     fi
 done
 
+# The sums below assume that VR of every sweep, fore and aft, was rebuilt
+# with that cfac: a radar left with an older VR would get the same
+# correction added to its total twice. ./2_hawkedit_vr.sh writes the
+# round and the cfac it applied to edit/<radar>/APPLIED; stop unless they
+# are this round's.
+if [[ $FORCE -eq 0 ]]; then
+    stale=0
+    for side in fore aft; do
+        if [[ $side == fore ]]; then cfac="$cfac_fore"; else cfac="$cfac_aft"; fi
+        applied="edit/$side/APPLIED"
+        if [[ ! -f "$applied" ]] || [[ "$(head -1 "$applied")" != "round $N" ]] \
+            || ! tail -n +3 "$applied" | cmp -s - "$cfac"; then
+            echo "Error: VR in cases/$CASE/edit/$side/ was not rebuilt for round $N"
+            echo "  (with ${cfac#"$NAV_DIR"/}); edit/$side/APPLIED says: $(head -1 "$applied" 2> /dev/null || echo none)"
+            stale=1
+        fi
+    done
+    if [[ $stale -eq 1 ]]; then
+        echo "  Run ./2_hawkedit_vr.sh $CASE first (or use --force to skip this check)."
+        exit 1
+    fi
+fi
+echo "Case $CASE (cases/$CASE/), round $N"
+
+# ------------------------------------------------------------
+# 1. edit/ -> CfRadial
+# ------------------------------------------------------------
+# cns_eldo_cai applies the *_correction values of the files to the
+# aircraft attitude and position, so they must hold the cfac applied in
+# step 2: the sum of the previous rounds (zero in round 1). The files in
+# edit/ already hold it; RadxConvert writes it again from the cfac file,
+# unchanged (m, deg), as in the soloiv flow.
 rm -rf cfradial corrections
 mkdir -p cfradial corrections
 
@@ -158,8 +160,8 @@ to_cfradial() {  # to_cfradial <cfac file> <sweep files...>
 echo "Converting sweep files to CfRadial..."
 echo "  fore: corrections from ${cfac_fore#"$NAV_DIR"/}"
 echo "  aft:  corrections from ${cfac_aft#"$NAV_DIR"/}"
-fore_files=(swp/cfrad.*-TM_*.nc)
-aft_files=(swp/cfrad.*-TS_*.nc)
+fore_files=(edit/fore/cfrad.*.nc)
+aft_files=(edit/aft/cfrad.*.nc)
 [[ -e "${fore_files[0]}" ]] && to_cfradial "$cfac_fore" "${fore_files[@]}"
 [[ -e "${aft_files[0]}" ]] && to_cfradial "$cfac_aft" "${aft_files[@]}"
 
@@ -180,7 +182,7 @@ if [[ -n "$missing" ]]; then
     echo "Error: $n_missing field(s) missing in the sweep files:"
     printf '%s' "$missing" | head -5
     if [[ $n_missing -gt 5 ]]; then echo "    ..."; fi
-    echo "Do the solo step on all sweeps: ./2_prepare_solo_edit.sh $CASE fore (and aft)."
+    echo "Rebuild VR on all sweeps: ./2_hawkedit_vr.sh $CASE"
     exit 1
 fi
 
@@ -264,8 +266,10 @@ fi
 # the aircraft velocity fixed; in soloiv, drift_corr turns the track
 # (heading + drift) with the beam fixed, so it changes the aircraft
 # motion removed from VR by the same amount with the opposite sign.
-# Written as is, the drift correction doubles every round. Flip its sign
-# for soloiv. corrections/ keeps the values as cns_eldo_cai wrote them.
+# Written as is, the drift correction doubles every round. Flip its sign.
+# HawkEdit's REMOVE_AIRCRAFT_MOTION(..., SoloII = true) uses Solo's
+# radar_angles and gives the VR of soloiv, so the same holds for it.
+# corrections/ keeps the values as cns_eldo_cai wrote them.
 to_soloiv_drift() {  # to_soloiv_drift <cns_eldo_cai cfac> <output>
     awk -F'=' '
         { name = $1; gsub(/[ \t]/, "", name) }
@@ -310,7 +314,9 @@ add_cfac "$prev_aft"  "archive/cfac.aft$N"  "archive/cfac.aft${N}_total_m"
 
 # soloiv (as solo and Radx) takes pressure_alt_corr and radar_alt_corr
 # in km (DORADE correction block); cns_eldo_cai writes them in m.
-# Convert them for the cfac files given to soloiv (lib/common.sh).
+# fore/cfac.fore and aft/cfac.aft keep the latest sum in km, for use in
+# soloiv or HawkEdit outside this workflow (lib/common.sh). The HawkEdit
+# step reads the sums in m from archive/.
 to_soloiv_cfac "archive/cfac.fore${N}_total_m" fore/cfac.fore
 to_soloiv_cfac "archive/cfac.aft${N}_total_m"  aft/cfac.aft
 
@@ -320,7 +326,7 @@ paste "archive/cfac.fore$N" "archive/cfac.aft$N" | awk -F'\t' '{printf "  fore: 
 echo ""
 echo "Cumulative cfac (in cases/$CASE/):"
 echo "  archive/cfac.fore${N}_total_m, archive/cfac.aft${N}_total_m (m);"
-echo "  for soloiv (altitude terms in km): fore/cfac.fore, aft/cfac.aft."
+echo "  in DORADE units (altitude terms in km): fore/cfac.fore, aft/cfac.aft."
 
 # ------------------------------------------------------------
 # 5. Plot the corrections of all rounds (convergence check)
@@ -341,7 +347,9 @@ if [[ -z "$plot_py" ]]; then
     echo "Warning: no python with matplotlib found (set PYTHON=...); skipped the plot."
 elif MPLBACKEND=Agg "$plot_py" "$NAV_DIR/plot_cfac.py" archive "$plot_png" > /dev/null; then
     echo "Convergence plot: cases/$CASE/$plot_png"
-    if command -v open > /dev/null 2>&1; then
+    if [[ -n "${NAVCORR_NO_OPEN:-}" ]]; then
+        :
+    elif command -v open > /dev/null 2>&1; then
         open "$plot_png"
     elif command -v xdg-open > /dev/null 2>&1; then
         xdg-open "$plot_png" > /dev/null 2>&1 &
@@ -349,11 +357,10 @@ elif MPLBACKEND=Agg "$plot_py" "$NAV_DIR/plot_cfac.py" archive "$plot_png" > /de
 else
     echo "Warning: plot_cfac.py failed; skipped the plot."
 fi
-echo "------------------------------------------------------------"
-echo "Next: in soloiv, on all sweeps of each radar"
-echo "  fore: ./2_prepare_solo_edit.sh $CASE fore   (start soloiv from the new shell)"
-echo "  aft:  ./2_prepare_solo_edit.sh $CASE aft"
-echo "  copy VEL to VG / remove-aircraft-motion in VG / copy VG to VR, then exit"
-echo "then ./3_run_navcorr.sh $CASE again until the values are close to zero,"
-echo "and choose the final cfac with ./4_select_cfac.sh $CASE."
-echo "------------------------------------------------------------"
+if [[ -z "${NAVCORR_NO_OPEN:-}" ]]; then
+    echo "------------------------------------------------------------"
+    echo "Next: ./2_hawkedit_vr.sh $CASE, then ./3_run_navcorr.sh $CASE again,"
+    echo "until the values are close to zero (./run_navcorr.sh $CASE does this),"
+    echo "and choose the final cfac with ./4_select_cfac.sh $CASE."
+    echo "------------------------------------------------------------"
+fi

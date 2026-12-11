@@ -14,11 +14,11 @@ set -euo pipefail
 #   window   START_TIME - END_TIME of its config (UTC)
 #   rounds   rounds of 3_run_navcorr.sh saved in archive/
 #   final    round adopted with 4_select_cfac.sh ("-" if none)
-#   next     soloiv: fore aft  the soloiv step (./2_prepare_solo_edit.sh) is
-#                              still to do on these radars: some of their
-#                              sweep files have not changed since step 1
-#                              or the last round
-#            3_run_navcorr     both radars re-edited: ready for a round
+#   next     2_hawkedit_vr     VR is still to be rebuilt for the next round
+#                              (./2_hawkedit_vr.sh, or ./run_navcorr.sh
+#                              for all the rounds)
+#            3_run_navcorr     VR rebuilt for the next round on both
+#                              radars: ready for ./3_run_navcorr.sh
 #            1_prepare_swp     no sweep files (step 1 not finished)
 # ============================================================
 
@@ -58,30 +58,18 @@ while IFS= read -r name; do
         final="${final:-?}"
     fi
 
-    # same test as 3_run_navcorr.sh: every sweep file changed since the
-    # last round (or, before round 1, since step 1 saved the config)
+    # same test as 3_run_navcorr.sh: edit/<radar>/APPLIED says the next
+    # round, on both radars
     next=""
     for side in fore aft; do
         if ! ls "$dir/$side"/cfrad.*.nc > /dev/null 2>&1; then
             next="1_prepare_swp"; break
         fi
-        if [[ $rounds -ge 1 ]]; then
-            ref="$dir/archive/cfac.$side$rounds"
-        else
-            ref="$dir/archive/config.sh"
-        fi
-        if [[ ! -f "$ref" ]]; then
-            next="?"; break
-        fi
-        if [[ -n "$(stale_sweeps "$dir/$side" "$ref")" ]]; then
-            next="${next:+$next }$side"
+        if [[ "$(head -1 "$dir/edit/$side/APPLIED" 2> /dev/null || true)" != "round $((rounds + 1))" ]]; then
+            next="2_hawkedit_vr"
         fi
     done
-    case "$next" in
-        1_prepare_swp|"?") ;;
-        "")                next="3_run_navcorr" ;;
-        *)                 next="soloiv: $next" ;;
-    esac
+    if [[ -z "$next" ]]; then next="3_run_navcorr"; fi
 
     printf '%-22s %-30s %6s %5s  %s\n' "$name" "$window" "$rounds" "$final" "$next"
 done <<< "$names"

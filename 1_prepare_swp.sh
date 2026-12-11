@@ -14,22 +14,20 @@ set -euo pipefail
 #   fore/     CfRadial sweep files of the fore radar (N43RF-TM)
 #   aft/      CfRadial sweep files of the aft radar  (N43RF-TS)
 #   swp/      symlinks to all sweep files in fore/ and aft/
-#             (read by 3_run_navcorr.sh)
+#             (to look at all sweeps together; the HawkEdit flow reads
+#             fore/ and aft/, see 2_hawkedit_vr.sh)
 #   DATA_cns_run  from params/DATA_cns_template (date, time, origin)
 #   archive/config.sh, archive/RadxConvert_swp.log, archive/versions.txt
 # Each case has its own directory, so several calibration legs can be
 # worked on side by side; the other scripts take the case name as their
 # first argument.
 #
-# The sweep files are CfRadial (CfRadial1), one file per sweep. soloiv
-# (branch fix/issue-25-editor-bugs or later) writes an edit back to the
-# same file in the same format. It saves through a tmp file and a rename,
-# which would replace a symlink with a new file, so the files themselves
-# are in fore/ and aft/, where soloiv edits them, and swp/ only links to
-# them.
+# The sweep files are CfRadial (CfRadial1), one file per sweep. They are
+# not changed after this step: ./2_hawkedit_vr.sh writes the sweeps with
+# VR rebuilt to edit/fore/ and edit/aft/ each round.
 #
-# Next: initial correction in soloiv (./2_prepare_solo_edit.sh <case> fore,
-# then aft), then ./3_run_navcorr.sh <case>
+# Next: ./run_navcorr.sh <case> (all rounds), or ./2_hawkedit_vr.sh <case>
+# and ./3_run_navcorr.sh <case> for one round at a time
 # ============================================================
 
 if [[ $# -ne 1 ]]; then
@@ -190,14 +188,9 @@ Step 1: Completed. Case directory: cases/$CASE/
     Check the sweep files in cases/$CASE/fore/ and aft/, and
     cases/$CASE/DATA_cns_run
 
-Step 2: initial navigation correction in soloiv, on all sweeps in fore/ and aft/.
-    Run ./2_prepare_solo_edit.sh $CASE fore (then aft), start soloiv from the
-    new shell, and run:
-    copy VEL to VG
-    remove-aircraft-motion in VG
-    copy VG to VR
-    copy WIDTH to SW
-    copy SQI to NCP
-
-Step 3: run:  ./3_run_navcorr.sh $CASE
+Next: all the rounds in one command:
+    ./run_navcorr.sh $CASE
+or one round at a time (VR rebuilt with HawkEdit, then cns_eldo_cai):
+    ./2_hawkedit_vr.sh $CASE
+    ./3_run_navcorr.sh $CASE
 EOF
