@@ -21,9 +21,12 @@ Doppler velocity in soloiv between rounds is still done by hand.
 
 ## Requirements
 
-Airborne-Radar-QC navigation tools, LROSE (RadxConvert; HawkEye optional), `ncdump`, Python
-with numpy, netCDF4 and matplotlib, and soloiv (branch `fix/issue-25-editor-bugs` or later).
-How to build and link them: [One-time setup](docs/user_guide.md#3-one-time-setup).
+- [Airborne-Radar-QC](https://github.com/mmbell/Airborne-Radar-QC) navigation tools
+- [LROSE](https://github.com/ncar/lrose-core) (RadxConvert; HawkEye optional)
+- `ncdump` 
+- Python with numpy, netCDF4 and matplotlib
+- soloiv (branch `fix/issue-25-editor-bugs` or later).
+&#8594; How to build and link them: [One-time setup](docs/user_guide.md#3-one-time-setup).
 
 ## Repository layout
 
