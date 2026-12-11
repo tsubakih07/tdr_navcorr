@@ -19,10 +19,10 @@ RAW_DIRS=(
 )
 
 # Time window (UTC) -> HHMMSS_start/stop in DATA_cns_run
-START_TIME="2024-10-08 09:18:00"
-END_TIME="2024-10-08 09:28:00"
+START_TIME="2024-10-08 20:46:00"
+END_TIME="2024-10-08 20:56:00"
 
 # Approx. lat/lon of the calibration leg -> LAT LON ORIGIN in DATA_cns_run
 # check from the aircraft GPS data (e.g., from the TDR .raw or cfrad files)
-LAT_ORIGIN="24.87"
-LON_ORIGIN="-87.06"
+LAT_ORIGIN="26.26"
+LON_ORIGIN="-84.32"
