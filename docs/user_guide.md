@@ -2,7 +2,7 @@
 
 Navigation and pointing corrections (cfac) for the NOAA P-3 Tail Doppler Radar.
 Applies to tdr_navcorr with case directories (`cases/<case>/`, December 8, 2026) and later. Last
-updated December 10, 2026.
+updated December 11, 2026.
 
 > [!NOTE]
 > **Status.** The workflow has been tested on calibration legs of one flight so far,
@@ -545,7 +545,9 @@ more, so that it is tested as the next round.
 the flight in soloiv, the same way as in Step 4: put the cfac file in the directory where you
 start soloiv, set `CFAC_FILES` with the radar name (for example
 `CFAC_FILES="N43RF-TM > cfac.fore"`; soloiv compares the first 8 characters of the instrument
-name), and check that soloiv prints `Opening cfac file` before you edit.
+name), and check that soloiv prints `Opening cfac file` before you edit. `apply_cfac_all.sh`
+does this for one directory of sweep files and records which cfac was applied: see [Applying the
+final cfac to a flight](apply_cfac_all.md).
 
 ### Step 6: Work on several calibration legs
 

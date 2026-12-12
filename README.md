@@ -18,6 +18,8 @@ Doppler velocity in soloiv between rounds is still done by hand.
 - [Design notes](docs/design_notes.md): why the scripts work the way they do.
 - [Why the choice of calibration leg matters](docs/why_period_matters.md): echo at flight level
   breaks `cns_eldo_cai`; how to choose a calibration leg that avoids it.
+- [Applying the final cfac to a flight](docs/apply_cfac_all.md): `apply_cfac_all.sh`, which
+  applies the final cfac to the sweeps of a flight in soloiv and records which cfac was applied.
 
 ## Requirements
 
@@ -38,6 +40,7 @@ tdr_navcorr/
 ├── 2_prepare_solo_edit.sh  # steps 2 and 4: shell in fore/ or aft/ of a case, for soloiv
 ├── 3_run_navcorr.sh        # step 3: one round of navigation correction
 ├── 4_select_cfac.sh        # step 5: choose and record the final cfac
+├── apply_cfac_all.sh       # apply the final cfac to the sweeps of a flight, in soloiv
 ├── list_cases.sh           # all cases and where each one stands
 ├── start_over.sh           # delete one case (asks first)
 ├── plot_cfac.py            # convergence plot of all rounds (run by step 3)
