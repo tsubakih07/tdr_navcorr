@@ -141,7 +141,7 @@ mkdir -p swp fore aft archive corrections cfradial
 tmpdir="$(mktemp -d "$CASE_DIR/swp/.convert.XXXXXX")"
 echo "Converting to CfRadial sweep files..."
 # The log goes to archive/: corrections/ is cleared every round.
-RadxConvert -cfradial -outdir "$tmpdir" -f "${files[@]}" \
+RadxConvert -cfradial -apply_georefs -primary_axis y_prime -outdir "$tmpdir" -f "${files[@]}" \
     > archive/RadxConvert_swp.log 2>&1 || {
     echo "Error: RadxConvert failed, see cases/$CASE/archive/RadxConvert_swp.log"
     rm -rf "$tmpdir"
