@@ -6,16 +6,21 @@ set -euo pipefail
 # Apply a final cfac to all sweep files of a directory, in soloiv
 #
 # Usage:
-#   cd tdr_navcorr
 #   ./apply_cfac_all.sh <sweep_dir> [<cfac_file>]   # open the soloiv shell
 #   ./apply_cfac_all.sh --check <sweep_dir>         # were all sweeps edited?
 #
+# The script needs no other file and can be shared and run on its own
+# (bash 3.2 or later, soloiv, standard Unix tools). In tdr_navcorr it
+# also uses lib/shell/ to mark the prompt of the shell it opens.
+#
 # <sweep_dir> holds the CfRadial sweep files (cfrad.*.nc) of ONE radar,
-#   fore (e.g. N43RF-TM) or aft (e.g. N43RF-TS), outside cases/ (for
-#   example one pass of a flight). Run once for fore and once for aft.
-# <cfac_file> is a cfac in soloiv units (altitude terms in km), usually
-#   cases/<case>/archive/selected/cfac.fore or cfac.aft written by
-#   ./4_select_cfac.sh. Files ending in _m (altitude in m) are refused.
+#   fore (e.g. N43RF-TM) or aft (e.g. N43RF-TS), for example one pass of
+#   a flight (in tdr_navcorr: outside cases/). Run once for fore and once
+#   for aft.
+# <cfac_file> is a cfac in soloiv units (altitude terms in km); in
+#   tdr_navcorr usually cases/<case>/archive/selected/cfac.fore or
+#   cfac.aft written by ./4_select_cfac.sh. Files ending in _m (altitude
+#   in m) are refused.
 #   Without <cfac_file>, the script uses the cfac already in <sweep_dir>:
 #   cfac.fore for fore sweeps, cfac.aft for aft sweeps (for example the
 #   copy left there by an earlier run).
@@ -26,8 +31,9 @@ set -euo pipefail
 #   2. copies the cfac into <sweep_dir> as cfac.fore or cfac.aft;
 #   3. records the cfac (path, checksum, values) in
 #      <sweep_dir>/cfac_applied.log;
-#   4. opens a shell in <sweep_dir> with CFAC_FILES set, prompt
-#      [navcorr <dir> fore|aft]; start soloiv there and run the commands;
+#   4. opens a shell in <sweep_dir> with CFAC_FILES set (in tdr_navcorr,
+#      with the prompt [navcorr <dir> fore|aft]); start soloiv there and
+#      run the commands;
 #   5. after you type `exit`, checks that every sweep file was rewritten
 #      since step 4 and appends the result to cfac_applied.log.
 #
@@ -39,9 +45,34 @@ set -euo pipefail
 #   Opening cfac file: cfac.fore   (or cfac.aft)
 # ============================================================
 
-NAV_DIR="$(cd "$(dirname "$0")" && pwd)"
-# shellcheck source=lib/common.sh
-source "$NAV_DIR/lib/common.sh"
+NAV_DIR="$(cd "$(dirname "$0")" && pwd)"   # tdr_navcorr, if run from there
+STARTUP_DIR="$NAV_DIR/lib/shell"          # optional: marks the prompt
+
+# The next two functions are copies of those in lib/common.sh, so that
+# this script runs on its own. Keep them the same.
+
+# stale_sweeps <dir> <reference file>: the sweep files in <dir> that have
+# not changed since <reference file> was written, one per line
+stale_sweeps() {
+    find "$1" -maxdepth 1 -name 'cfrad.*.nc' ! -newer "$2" | sort
+}
+
+# radar_name <dir>: radar name from the sweep file names in <dir>,
+#   cfrad.<start>_to_<end>_<radar>_<scan>.nc
+#   e.g. cfrad.20241008_091802.667_to_20241008_091806.646_N43RF-TM_AIR.nc
+# Prints an error and returns 1 unless all files give the same name.
+radar_name() {
+    local names
+    names="$(find "$1" -maxdepth 1 -name 'cfrad.*.nc' \
+        | sed -nE 's#^.*/##; s/^cfrad\.[0-9]{8}_[0-9.]+_to_[0-9]{8}_[0-9.]+_(.+)_[^_]+\.nc$/\1/p' \
+        | sort -u)"
+    if [[ -z "$names" || "$names" == *$'\n'* ]]; then
+        echo "Error: cannot get one radar name from the sweep file names in $1/." >&2
+        echo "  found: ${names:-(none)}" >&2
+        return 1
+    fi
+    echo "$names"
+}
 
 usage() {
     echo "Usage: $0 <sweep_dir> [<cfac_file>]"
@@ -150,7 +181,8 @@ fi
 case "$(basename "$SRC")" in
     *_m)
         echo "Error: $SRC ends in _m: its altitude terms are in m."
-        echo "  Give soloiv the km version (archive/selected/cfac.$SIDE from ./4_select_cfac.sh)."
+        echo "  Give soloiv the km version (in tdr_navcorr: archive/selected/cfac.$SIDE"
+        echo "  from ./4_select_cfac.sh)."
         exit 1 ;;
 esac
 TERMS="azimuth_corr elevation_corr range_delay_corr longitude_corr latitude_corr
@@ -227,6 +259,19 @@ sleep 1   # sweeps rewritten in this second still count as newer
 # ------------------------------------------------------------
 # 4. Shell for soloiv
 # ------------------------------------------------------------
+# zsh and bash get the [navcorr ...] prompt from tdr_navcorr's startup
+# files; without them (script shared on its own) or in another shell,
+# an ordinary shell opens.
+shell="${SHELL:-/bin/bash}"
+mode="${shell##*/}"
+case "$mode" in
+    zsh)  [[ -f "$STARTUP_DIR/zshenv" && -f "$STARTUP_DIR/zshrc" ]] || mode=plain ;;
+    bash) [[ -f "$STARTUP_DIR/bashrc" ]] || mode=plain ;;
+    *)    mode=plain ;;
+esac
+prompt_note=""
+[[ $mode == plain ]] || prompt_note=" (prompt starts with [navcorr $(basename "$DIR") $SIDE])"
+
 cat <<EOF
 
 Apply the final cfac to all sweeps in soloiv
@@ -237,7 +282,7 @@ Apply the final cfac to all sweeps in soloiv
     CFAC_FILES="$CFAC_FILES"
     log:        $LOG
 
-1. start soloiv from this shell (prompt starts with [navcorr $(basename "$DIR") $SIDE])
+1. start soloiv from this shell$prompt_note
    and open the sweeps. It must print
 
        Opening cfac file: $CFAC
@@ -257,9 +302,8 @@ Apply the final cfac to all sweeps in soloiv
 EOF
 
 export NAVCORR_CASE="$(basename "$DIR")" NAVCORR_SIDE="$SIDE"
-shell="${SHELL:-/bin/bash}"
 rc=0
-case "${shell##*/}" in
+case "$mode" in
     zsh)
         zdotdir="${TMPDIR:-/tmp}"
         zdotdir="${zdotdir%/}/tdr_navcorr_zsh.$(id -u)"
@@ -268,16 +312,16 @@ case "${shell##*/}" in
             echo "Error: $zdotdir is not a directory of yours; remove it."
             exit 1
         fi
-        cp "$NAV_DIR/lib/shell/zshenv" "$zdotdir/.zshenv"
-        cp "$NAV_DIR/lib/shell/zshrc" "$zdotdir/.zshrc"
+        cp "$STARTUP_DIR/zshenv" "$zdotdir/.zshenv"
+        cp "$STARTUP_DIR/zshrc" "$zdotdir/.zshrc"
         (cd "$DIR" && NAVCORR_USER_ZDOTDIR="${ZDOTDIR:-}" ZDOTDIR="$zdotdir" \
             "$shell" -i) || rc=$?
         ;;
     bash)
-        (cd "$DIR" && "$shell" --rcfile "$NAV_DIR/lib/shell/bashrc" -i) || rc=$?
+        (cd "$DIR" && "$shell" --rcfile "$STARTUP_DIR/bashrc" -i) || rc=$?
         ;;
-    *)
-        echo "(the prompt is not changed in ${shell##*/}; NAVCORR_CASE is set)"
+    plain)
+        echo "(the prompt is not changed; this shell has CFAC_FILES set. Type \`exit\` when done.)"
         (cd "$DIR" && "$shell") || rc=$?
         ;;
 esac

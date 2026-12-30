@@ -31,6 +31,7 @@ it is the only record of which cfac went into `VG` and `VR`.
 7. [Checking later: --check](#7-checking-later---check)
 8. [What the check cannot tell](#8-what-the-check-cannot-tell)
 9. [Messages](#9-messages)
+10. [Using the script on its own](#10-using-the-script-on-its-own)
 
 ## 1. Usage
 
@@ -62,6 +63,9 @@ example):
 
 The exit status is 0 when every sweep file was rewritten, and 1 after an error or when some were
 not.
+
+The script is a single file and needs nothing else from tdr_navcorr, so it can also be copied and
+run elsewhere ([Section 10](#10-using-the-script-on-its-own)).
 
 ## 2. Prepare the sweep directory
 
@@ -103,11 +107,13 @@ script opened.
    ...
    ```
 
-2. It then opens a new shell in `<sweep_dir>` with `CFAC_FILES` exported. In zsh and bash the
-   prompt starts with `[navcorr <directory name> fore]` (or `aft`), where `<directory name>` is
-   the last part of `<sweep_dir>`: `[navcorr fore fore]` for a directory named `fore`. Other
-   shells keep their prompt. The shell works as in step 2 of a case
-   ([design notes](design_notes.md#the-step-2-shell)).
+2. It then opens a new shell in `<sweep_dir>` with `CFAC_FILES` exported. Run from tdr_navcorr,
+   in zsh and bash, the prompt starts with `[navcorr <directory name> fore]` (or `aft`), where
+   `<directory name>` is the last part of `<sweep_dir>`: `[navcorr fore fore]` for a directory
+   named `fore`. The shell works as in step 2 of a case
+   ([design notes](design_notes.md#the-step-2-shell)). In other shells, and when the script runs
+   on its own ([Section 10](#10-using-the-script-on-its-own)), the prompt stays as it is and the
+   script prints `(the prompt is not changed; this shell has CFAC_FILES set. ...)`.
 3. Start soloiv from that shell and open the sweeps. It must print
 
    ```text
@@ -279,7 +285,39 @@ session started, not that soloiv applied the cfac:
 | `Error: <cfac_file> is not a cfac file for soloiv:` | Followed by what is wrong: `missing`, `twice`, `unknown line`, `not a number`, or an altitude term `over 1 km, looks like metres`. |
 | `Error: the sweeps in <sweep_dir> are fore (...), but the cfac file is named ...` | Give the cfac of the same antenna. |
 | `Error: <sweep_dir>/cfac.fore exists and differs from <cfac_file>.` | Another cfac was copied there before; see `cfac_applied.log`. To apply the new one, move the old file away ([Section 6](#6-running-it-again)). |
-| `Error: <dir> is not a directory of yours; remove it.` (zsh) | The directory for the shell's startup files in `$TMPDIR` belongs to someone else or is a link. Remove it. |
+| `Error: <dir> is not a directory of yours; remove it.` (zsh, in tdr_navcorr) | The directory for the shell's startup files in `$TMPDIR` belongs to someone else or is a link. Remove it. |
 | `NOT DONE: K of N sweep files not rewritten since <time>:` | Not all sweeps were edited. Run the script again and edit First Sweep to Last Sweep. |
 | soloiv does not print `Opening cfac file` | The radar name in `CFAC_FILES` does not match the files, so the cfac was not applied; soloiv uses the corrections stored in the files, if any. Quit soloiv and check the name against the files' `instrument_name`. |
 | soloiv: `Unable to open cfac.fore` | `CFAC_FILES` names a file that is not in the directory soloiv was started from. Start soloiv in `<sweep_dir>`, from the shell the script opens, without changing directory first. |
+
+## 10. Using the script on its own
+
+`apply_cfac_all.sh` can be given to someone without the rest of tdr_navcorr: copy the one file and
+run it from anywhere, as `./apply_cfac_all.sh <sweep_dir> [<cfac_file>]`. What changes then:
+
+- The shell it opens keeps its prompt; the script says so before it opens it. `CFAC_FILES` is set
+  as usual. (The `[navcorr ...]` prompt needs `lib/shell/` next to the script.)
+- The check against `cases/` does not apply, and the log has a `Selection` line only if a
+  `selection.txt` from `4_select_cfac.sh` is next to the cfac file.
+
+What the person needs:
+
+- **bash 3.2 or later** and the usual Unix tools (`find`, `sed`, `awk`, `cmp`, `date`; `shasum`
+  or, failing that, `cksum`). Tested on macOS with its bash 3.2, from zsh, bash and sh; not yet
+  tested on Linux.
+- **soloiv, branch `fix/issue-25-editor-bugs` or later.** Older versions save an edit as a new
+  file next to the original: the originals stay unedited and the check says `NOT DONE`. soloiv
+  before commit `c14bcbb` (December 29, 2026) does not store the cfac values in the files, and
+  `cfac_applied.log` is then the only record of the cfac applied.
+- **Sweep files and a cfac file as described above**: CfRadial1 sweeps of one antenna, named
+  `cfrad.<start>_to_<end>_<radar>_<scan>.nc` with a radar name ending in `-TM` or `-TS`, with the
+  fields `VEL`, `WIDTH` and `SQI` ([Section 2](#2-prepare-the-sweep-directory)); a cfac in soloiv
+  format with the altitude terms in km ([Section 4](#4-what-the-script-checks)).
+
+This document links to the [user guide](user_guide.md), which has the figures of the soloiv
+Editor, and to the [design notes](design_notes.md). Share them along with it, or share the
+repository. `cfac_applied.log` records the user name, the host name and absolute paths; they go
+along with the sweep files if those are passed on.
+
+In tdr_navcorr, `stale_sweeps` and `radar_name` in the script are copies of the functions in
+`lib/common.sh`, so that the script runs alone. Change both together.
