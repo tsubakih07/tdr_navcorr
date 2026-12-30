@@ -59,8 +59,9 @@ cd "$CASE_DIR/$DIR"
 
 # Radar name from the sweep file names (lib/common.sh). soloiv applies a
 # cfac only if a name in CFAC_FILES is part of the first 8 characters of
-# the radar name (instrument_name). If none matches, it applies no cfac
-# and says nothing, so the name must come from the files themselves.
+# the radar name (instrument_name). If none matches, it says nothing and
+# uses the corrections stored in the files (none, or those of an earlier
+# edit), so the name must come from the files themselves.
 if ! ls cfrad.*.nc > /dev/null 2>&1; then
     echo "Error: no sweep files in cases/$CASE/$DIR/. Run ./1_prepare_swp.sh first."
     exit 1

@@ -31,9 +31,11 @@ set -euo pipefail
 #   5. after you type `exit`, checks that every sweep file was rewritten
 #      since step 4 and appends the result to cfac_applied.log.
 #
-# soloiv does not store the cfac in the files it writes and says nothing
-# when no cfac is applied, so the log is the only record of which cfac
-# went into VG/VR. Always check that soloiv prints
+# soloiv stores the cfac values in the *_correction variables of the
+# files it writes, but not which file they came from; versions before
+# commit c14bcbb (2026-12-29) store nothing, and then the log is the only
+# record of which cfac went into VG/VR. soloiv says nothing when it does
+# not read the cfac, so always check that it prints
 #   Opening cfac file: cfac.fore   (or cfac.aft)
 # ============================================================
 

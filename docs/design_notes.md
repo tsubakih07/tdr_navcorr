@@ -8,9 +8,11 @@ the sign of the drift correction is explained there
 
 The sweep files are CfRadial1, one file per sweep. soloiv (from branch
 `fix/issue-25-editor-bugs`) writes an edit back to the same file, in the same format, and keeps
-the georeference (AGL altitude, winds) and the correction variables. Older soloiv wrote a new
-file next to the original and dropped the winds. Of the formats soloiv can write back, CfRadial1
-is the one that `readnetcdf_DBZ_VR` reads and RadxConvert writes by default. The others:
+the georeference (AGL altitude, winds) and the correction variables, which hold the cfac after an
+edit with one ([user guide, Section 7.1](user_guide.md#71-what-soloiv-stores-in-the-sweep-files)).
+Older soloiv wrote a new file next to the original and dropped the winds. Of the formats soloiv
+can write back, CfRadial1 is the one that `readnetcdf_DBZ_VR` reads and RadxConvert writes by
+default. The others:
 
 - DORADE is being phased out of soloiv, and soloiv refuses a DORADE edit when Radx would re-pack
   a field.
@@ -50,18 +52,20 @@ make soloiv look for a cfac file wherever it is started.
 
 ## Passing the applied cfac to cns_eldo_cai
 
-soloiv writes the sweep files back with their own correction factors (zero), not the cfac it
-applied ([user guide, Section 7.1](user_guide.md#71-the-applied-cfac-is-not-stored-in-the-sweep-files)).
-`3_run_navcorr.sh` therefore writes the applied cfac into the files itself when it converts
-`swp/` to CfRadial in `cfradial/`:
+soloiv stores the cfac it applied in the `*_correction` variables of the sweep files, but with the
+altitude terms in km; versions before commit `c14bcbb` (December 29, 2026) store nothing
+([user guide, Section 7.1](user_guide.md#71-what-soloiv-stores-in-the-sweep-files)). `cns_eldo_cai`
+needs them in m ([below](#altitude-terms-in-m-and-km)). `3_run_navcorr.sh` therefore writes the
+applied cfac into the files itself when it converts `swp/` to CfRadial in `cfradial/`:
 
 - It copies `params/RadxConvert_cfradial_cfac0.params` to `corrections/RadxConvert.params` with
   `georeference_corrections_path` set to the absolute path of the cfac of the round:
   `params/cfac.zero` in round 1, and the previous round's `archive/cfac.foreN_total_m` or
   `archive/cfac.aftN_total_m` after that. Fore (`*-TM_*`) and aft (`*-TS_*`) sweeps are converted
   separately.
-- RadxConvert writes the values unchanged (m, deg) to the `*_correction` variables, which
-  `readnetcdf_DBZ_VR` needs and `cns_eldo_cai` applies to the aircraft attitude and position.
+- RadxConvert writes the values unchanged (m, deg) to the `*_correction` variables, in place of
+  those that soloiv stored. `readnetcdf_DBZ_VR` needs these variables, and `cns_eldo_cai` applies
+  them to the aircraft attitude and position.
 
 `params/RadxConvert_cfradial.params` is the same file with `read_georeference_corrections = FALSE`;
 the scripts do not use it.

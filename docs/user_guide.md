@@ -2,7 +2,7 @@
 
 Navigation and pointing corrections (cfac) for the NOAA P-3 Tail Doppler Radar.
 Applies to tdr_navcorr with case directories (`cases/<case>/`, December 8, 2026) and later. Last
-updated December 11, 2026.
+updated December 29, 2026.
 
 > [!NOTE]
 > **Status.** The workflow has been tested on calibration legs of one flight so far,
@@ -650,14 +650,40 @@ the tilt.
 
 ## 7. Things to know
 
-### 7.1 The applied cfac is not stored in the sweep files
+### 7.1 What soloiv stores in the sweep files
 
-soloiv applies `CFAC_FILES` when it computes `VR`, but writes the sweep files back with their own
-correction factors (zero here). So `3_run_navcorr.sh` writes the applied sum to the
-`*_correction` variables itself when it converts `swp/` to CfRadial, and `cns_eldo_cai` applies
-those to the aircraft attitude and position ([how](design_notes.md#passing-the-applied-cfac-to-cns_eldo_cai)).
-This is right only if every sweep was re-edited with `fore/cfac.fore` and `aft/cfac.aft` from the
-previous round, which is why Step 3 checks it.
+When soloiv saves an edit made with a cfac from `CFAC_FILES`, it also writes the cfac to the
+`*_correction` variables of the sweep file, in place of any values already there. This starts with
+soloiv commit `c14bcbb` (December 29, 2026). Older versions apply the cfac to `VR` but do not
+record it in the file.
+
+| In the sweep file | After an edit with a cfac |
+|---|---|
+| `VG`, `VR` | Aircraft motion removed with the cfac applied |
+| `*_correction` | The cfac, with the altitude terms in km as in the cfac file, although the variables are labelled in metres |
+| `azimuth`, `elevation`, `track_rel_*` | Unchanged: the cfac is not applied to them |
+| `range` | Unchanged: `range_delay_corr` is only recorded, in `range_correction` |
+
+soloiv corrects the angles and ranges in memory each time it reads a file, so editing a sweep
+again does not apply the cfac twice. A program that takes `azimuth`, `elevation` and `range`
+straight from the file gets uncorrected beam positions.
+
+If no name in `CFAC_FILES` matches the radar, soloiv uses the corrections stored in the file,
+which are those of the last edit, not the new ones. So still check that it prints
+`Opening cfac file`. To see which cfac a sweep file holds:
+
+```bash
+ncdump -v range_correction,pitch_correction,drift_correction,rotation_correction,tilt_correction \
+    cases/<case>/fore/cfrad.<...>.nc | sed -n '/^data:/,$p'
+```
+
+`3_run_navcorr.sh` does not use the values that soloiv stored. When it converts `swp/` to
+CfRadial, it replaces them with the sum of the previous rounds, because `cns_eldo_cai` needs the
+altitude terms in metres and older soloiv stored nothing. `cns_eldo_cai` then applies them to the
+aircraft attitude and position
+([how](design_notes.md#passing-the-applied-cfac-to-cns_eldo_cai)). This is right only if every
+sweep was re-edited with `fore/cfac.fore` and `aft/cfac.aft` from the previous round. Step 3 checks
+that every sweep file was changed since then, but not which cfac it holds.
 
 ### 7.2 Sign of the drift correction
 
@@ -733,7 +759,7 @@ fills it from `SQI`.
 | `Error: cns_eldo_cai failed` | See `cases/<case>/corrections/cns_eldo_cai.log`. Check the date, time window and origin in `cases/<case>/DATA_cns_run`. |
 | `Error: in K of M sweeps, cns_eldo_cai found more than 500 in-situ points` | The calibration leg has cloud or rain within 5 km of the aircraft, at flight level. `cns_eldo_cai` overflows its arrays and its corrections are wrong; nothing was saved. Choose a calibration leg in clear air, or shift the window around the sweeps with echo ([why the choice of calibration leg matters](why_period_matters.md)). |
 | soloiv: `Unable to open cfac.fore` | `CFAC_FILES` names a file that is not there. Start soloiv from the shell that `2_prepare_solo_edit.sh` opens. |
-| soloiv does not print `Opening cfac file` (round 2 on) | The radar name in `CFAC_FILES` does not match the files, so no cfac was applied. Quit soloiv and check the name. |
+| soloiv does not print `Opening cfac file` (round 2 on) | The radar name in `CFAC_FILES` does not match the files, so the new cfac was not applied; soloiv uses the corrections stored in the files, if any ([Section 7.1](#71-what-soloiv-stores-in-the-sweep-files)). Quit soloiv and check the name. |
 | `Warning: no python with matplotlib found` | Set `PYTHON=/path/to/python`. The round itself was saved. |
 
 ## 10. Known issues and open questions

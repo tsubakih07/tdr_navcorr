@@ -120,12 +120,13 @@ echo "Case $CASE (cases/$CASE/), round $N"
 # ------------------------------------------------------------
 # 1. swp -> CfRadial
 # ------------------------------------------------------------
-# soloiv applies CFAC_FILES when it rebuilds VR, but writes the sweep
-# files back with their own (zero) correction factors. cns_eldo_cai
-# applies the *_correction values of the files to the aircraft attitude
-# and position, so they must hold the cfac that soloiv applied: the sum
-# of the previous rounds (zero in round 1). RadxConvert reads it from
-# the cfac file and writes it unchanged (m, deg) to *_correction.
+# cns_eldo_cai applies the *_correction values of the files to the
+# aircraft attitude and position, so they must hold the cfac that soloiv
+# applied when it rebuilt VR: the sum of the previous rounds (zero in
+# round 1), altitude terms in m. soloiv stores it with the altitude terms
+# in km (nothing before its commit c14bcbb, 2026-12-29). So RadxConvert
+# reads the sum in m from the cfac file and writes it unchanged (m, deg)
+# to *_correction, in place of the values that soloiv stored.
 if [[ $PREV -ge 1 ]]; then
     cfac_fore="archive/cfac.fore${PREV}_total_m"
     cfac_aft="archive/cfac.aft${PREV}_total_m"

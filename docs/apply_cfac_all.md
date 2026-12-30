@@ -1,6 +1,6 @@
 # Applying the final cfac to a flight: apply_cfac_all.sh
 
-Last updated December 11, 2026.
+Last updated December 29, 2026.
 
 [Step 5 of the user guide](user_guide.md#step-5-choose-the-final-cfac) ends with the final cfac
 of a calibration leg, `cases/<case>/archive/selected/cfac.fore` and `cfac.aft`. That cfac then
@@ -14,9 +14,11 @@ it. It is the counterpart, outside the case directories, of `2_prepare_solo_edit
 4. it opens a shell there with `CFAC_FILES` set, from which you run soloiv;
 5. after you type `exit`, it checks that every sweep file was rewritten and records the result.
 
-soloiv does not store the cfac in the files it writes and says nothing when it applies none
-([user guide, Section 7.1](user_guide.md#71-the-applied-cfac-is-not-stored-in-the-sweep-files)).
-The log is therefore the only record of which cfac went into `VG` and `VR`.
+soloiv stores the cfac values in the sweep files it writes, in the `*_correction` variables, but
+not which file they came from. Versions before commit `c14bcbb` (December 29, 2026) store nothing
+([user guide, Section 7.1](user_guide.md#71-what-soloiv-stores-in-the-sweep-files)). The log
+records the source and checksum of the cfac as well, and for sweeps edited with an older soloiv
+it is the only record of which cfac went into `VG` and `VR`.
 
 ## Contents
 
@@ -247,10 +249,13 @@ run, it says `No apply session recorded in <sweep_dir> (no .cfac_apply_started)`
 The check compares modification times only. It shows that every sweep file was written after the
 session started, not that soloiv applied the cfac:
 
-- soloiv applies no cfac, and says nothing, when the radar name in `CFAC_FILES` does not match
-  the files, or when it is started outside the shell the script opens. The files are still
-  rewritten, and the check says `OK`. Only `Opening cfac file: cfac.fore` in soloiv shows that the
-  cfac was read.
+- soloiv does not read the cfac, and says nothing, when the radar name in `CFAC_FILES` does not
+  match the files, or when it is started outside the shell the script opens. It then uses the
+  corrections stored in the sweep files: none, or those of an earlier edit. The files are still
+  rewritten, and the check says `OK`. `Opening cfac file: cfac.fore` in soloiv shows that the cfac
+  was read. Afterwards, compare the `*_correction` variables of a sweep file with the cfac
+  ([user guide, Section 7.1](user_guide.md#71-what-soloiv-stores-in-the-sweep-files) has the
+  command).
 - Anything else that changes the files after the start also counts as a rewrite.
 - The fields are not checked.
 
@@ -276,5 +281,5 @@ session started, not that soloiv applied the cfac:
 | `Error: <sweep_dir>/cfac.fore exists and differs from <cfac_file>.` | Another cfac was copied there before; see `cfac_applied.log`. To apply the new one, move the old file away ([Section 6](#6-running-it-again)). |
 | `Error: <dir> is not a directory of yours; remove it.` (zsh) | The directory for the shell's startup files in `$TMPDIR` belongs to someone else or is a link. Remove it. |
 | `NOT DONE: K of N sweep files not rewritten since <time>:` | Not all sweeps were edited. Run the script again and edit First Sweep to Last Sweep. |
-| soloiv does not print `Opening cfac file` | The radar name in `CFAC_FILES` does not match the files, so no cfac was applied. Quit soloiv and check the name against the files' `instrument_name`. |
+| soloiv does not print `Opening cfac file` | The radar name in `CFAC_FILES` does not match the files, so the cfac was not applied; soloiv uses the corrections stored in the files, if any. Quit soloiv and check the name against the files' `instrument_name`. |
 | soloiv: `Unable to open cfac.fore` | `CFAC_FILES` names a file that is not in the directory soloiv was started from. Start soloiv in `<sweep_dir>`, from the shell the script opens, without changing directory first. |
